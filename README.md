@@ -3,7 +3,7 @@
 <br/>
 <br/>
 
-<img src="Logo.png" alt="Phone Dialer 17 app icon" width="200" />
+<img src="1000262591.png" alt="Phone Dialer 17 app icon" width="200" />
 
 # Phone Dialer 17
 
