@@ -1,0 +1,821 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sufer.callservice.BuildConfig
+import com.sufer.callservice.R
+import com.example.data.local.ContactEntity
+import com.example.data.preferences.DialerSettingsState
+import com.example.ui.components.GreenSwitch
+import com.example.ui.components.SettingsTopBar
+import com.example.ui.theme.DialerDivider
+import com.example.ui.theme.DialerGreen
+import com.example.ui.theme.DialerGreenContainer
+import com.example.ui.theme.DialerGreenDark
+import com.example.ui.theme.DialerTextPrimary
+import com.example.ui.theme.DialerTextSecondary
+
+@Composable
+fun SettingsScreen(
+    settings: DialerSettingsState,
+    onBack: () -> Unit,
+    onToggleSetting: (String, Boolean) -> Unit,
+    onNavigateBlocked: () -> Unit,
+    onNavigateUnknownId: () -> Unit,
+    onNavigateSimNetwork: () -> Unit,
+    onNavigateSounds: () -> Unit,
+    onNavigateDialerCustomize: () -> Unit,
+    onNavigateCallerIdDisplay: () -> Unit,
+    onNavigateAdvanced: () -> Unit,
+    onNavigateCarrierFeatures: () -> Unit,
+    onNavigateAbout: () -> Unit = {},
+    onNavigateAiFeatures: () -> Unit = {}
+) {
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.settings_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+                .testTag("settings_list"),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            item {
+                SettingsToggleRow(
+                    title = "Flash for Calls",
+                    subtitle = "Remind you through the light when the screen is off.",
+                    checked = settings.flashForCalls,
+                    testTag = "switch_flash_for_calls",
+                    onCheckedChange = { onToggleSetting("flash_for_calls", it) }
+                )
+            }
+            item {
+                SettingsToggleRow(
+                    title = "Auto-record Calls",
+                    subtitle = null,
+                    checked = settings.autoRecordCalls,
+                    testTag = "switch_auto_record_calls",
+                    onCheckedChange = { onToggleSetting("auto_record_calls", it) }
+                )
+            }
+            item {
+                SettingsToggleRow(
+                    title = "WhatsApp Enhancement",
+                    subtitle = "When it is turned on, a WhatsApp icon will be shown on the dial pad.",
+                    checked = settings.whatsappEnhancement,
+                    testTag = "switch_whatsapp_enhancement",
+                    onCheckedChange = { onToggleSetting("whatsapp_enhancement", it) }
+                )
+            }
+
+            item {
+                HorizontalDivider(
+                    color = DialerDivider,
+                    thickness = 0.7.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+
+            item {
+                SettingsNavigationRow(
+                    title = stringResource(R.string.ai_features_title),
+                    subtitle = stringResource(R.string.ai_features_subtitle),
+                    testTag = "nav_settings_ai_features",
+                    onClick = onNavigateAiFeatures
+                )
+            }
+
+            item {
+                HorizontalDivider(
+                    color = DialerDivider,
+                    thickness = 0.7.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+
+            item {
+                SettingsNavigationRow(
+                    title = "Blocked",
+                    testTag = "nav_settings_blocked",
+                    onClick = onNavigateBlocked
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "Unknown Numbers Identification",
+                    testTag = "nav_settings_unknown_id",
+                    onClick = onNavigateUnknownId
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "SIM & Network Settings",
+                    testTag = "nav_settings_sim_network",
+                    onClick = onNavigateSimNetwork
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "Sounds & Vibration",
+                    testTag = "nav_settings_sounds",
+                    onClick = onNavigateSounds
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "Dialer Customize",
+                    subtitle = "Contact Poster, colors, photo & blur",
+                    trailingValue = if (settings.posterMode == "poster") "Poster" else "Avatar",
+                    testTag = "nav_settings_dialer_customize",
+                    onClick = onNavigateDialerCustomize
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "Caller ID Display",
+                    testTag = "nav_settings_caller_id",
+                    onClick = onNavigateCallerIdDisplay
+                )
+            }
+
+            item {
+                HorizontalDivider(
+                    color = DialerDivider,
+                    thickness = 0.7.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+
+            item {
+                SettingsNavigationRow(
+                    title = "Advanced Settings",
+                    testTag = "nav_settings_advanced",
+                    onClick = onNavigateAdvanced
+                )
+            }
+            item {
+                SettingsNavigationRow(
+                    title = "Carrier Features",
+                    testTag = "nav_settings_carrier",
+                    onClick = onNavigateCarrierFeatures
+                )
+            }
+
+            item {
+                HorizontalDivider(
+                    color = DialerDivider,
+                    thickness = 0.7.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+
+            item {
+                SettingsNavigationRow(
+                    title = stringResource(R.string.about_title),
+                    testTag = "nav_settings_about",
+                    onClick = onNavigateAbout
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SettingsToggleRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    enabled: Boolean = true,
+    testTag: String = "",
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Normal,
+                color = if (enabled) DialerTextPrimary else DialerTextSecondary
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = DialerTextSecondary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        GreenSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            testTag = testTag
+        )
+    }
+}
+
+@Composable
+fun SettingsNavigationRow(
+    title: String,
+    subtitle: String? = null,
+    trailingValue: String? = null,
+    testTag: String = "",
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Normal,
+                color = DialerTextPrimary
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = DialerTextSecondary
+                )
+            }
+        }
+        if (!trailingValue.isNullOrBlank()) {
+            Text(
+                text = trailingValue,
+                fontSize = 13.sp,
+                color = DialerTextSecondary,
+                modifier = Modifier.padding(end = 4.dp)
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = DialerTextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+fun SimNetworkSettingsScreen(
+    settings: DialerSettingsState,
+    onBack: () -> Unit,
+    onSelectDefaultSim: (Int) -> Unit,
+    onToggleSetting: (String, Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val simSlots = remember { com.example.telecom.TelecomCallBridge.getSimLabels(context) }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.sim_network_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            item {
+                Text(
+                    text = "Default Calling SIM",
+                    fontSize = 13.sp,
+                    color = DialerTextSecondary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+            items(simSlots) { (slot, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectDefaultSim(slot) }
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    RadioButton(
+                        selected = settings.defaultSimSlot == slot,
+                        onClick = { onSelectDefaultSim(slot) },
+                        colors = RadioButtonDefaults.colors(selectedColor = DialerGreen)
+                    )
+                }
+            }
+            item {
+                HorizontalDivider(color = DialerDivider, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+            item {
+                SettingsToggleRow(
+                    title = "HD Voice (VoLTE)",
+                    subtitle = "Enable high-definition wideband audio badge during calls.",
+                    checked = settings.volteHdVoiceEnabled,
+                    onCheckedChange = { onToggleSetting("volte_hd_voice", it) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun SoundsVibrationScreen(
+    settings: DialerSettingsState,
+    onBack: () -> Unit,
+    onToggleSetting: (String, Boolean) -> Unit
+) {
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.sounds_vibration_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            SettingsToggleRow(
+                title = "Dialpad Touch Tones",
+                subtitle = "Play DTMF tones when tapping dialpad digits.",
+                checked = settings.dialpadTouchTones,
+                onCheckedChange = { onToggleSetting("dialpad_touch_tones", it) }
+            )
+            SettingsToggleRow(
+                title = "Vibrate on Dialpad Tap",
+                subtitle = "Short haptic feedback when pressing keypad buttons.",
+                checked = settings.vibrateOnDialpadTap,
+                onCheckedChange = { onToggleSetting("vibrate_dialpad", it) }
+            )
+            SettingsToggleRow(
+                title = "Vibrate on Answered/Ended Calls",
+                subtitle = "Vibrate briefly when an outgoing call connects or disconnects.",
+                checked = settings.vibrateOnAnswerEnd,
+                onCheckedChange = { onToggleSetting("vibrate_answer_end", it) }
+            )
+        }
+    }
+}
+
+@Composable
+fun CarrierFeaturesScreen(
+    settings: DialerSettingsState,
+    onBack: () -> Unit,
+    onToggleSetting: (String, Boolean) -> Unit
+) {
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.carrier_features_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            SettingsToggleRow(
+                title = "Call Waiting",
+                subtitle = "Notify you of incoming calls while already on a call.",
+                checked = settings.callWaitingEnabled,
+                onCheckedChange = { onToggleSetting("call_waiting", it) }
+            )
+            SettingsToggleRow(
+                title = "HD Audio Codec",
+                subtitle = "Prefer wideband AMR-WB voice clarity.",
+                checked = settings.volteHdVoiceEnabled,
+                onCheckedChange = { onToggleSetting("volte_hd_voice", it) }
+            )
+        }
+    }
+}
+
+@Composable
+fun SpeedDialSettingsScreen(
+    contacts: List<ContactEntity>,
+    onBack: () -> Unit,
+    onAssignSpeedDial: (Int, ContactEntity?) -> Unit
+) {
+    var selectingDigit by remember { mutableStateOf<Int?>(null) }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.speed_dial_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                Text(
+                    text = "Long-press digits 2–9 on the dialpad to call assigned contacts instantly.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = DialerTextSecondary,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+            }
+
+            items(
+                items = (2..9).toList(),
+                key = { it },
+                contentType = { "speed_dial_slot" }
+            ) { digit ->
+                val assigned = contacts.firstOrNull { it.speedDialDigit == digit }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, DialerDivider),
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectingDigit = digit }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(DialerGreenContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = digit.toString(),
+                                color = DialerGreenDark,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = assigned?.name ?: "Unassigned",
+                                color = if (assigned != null) DialerTextPrimary else DialerTextSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (assigned != null) {
+                                Text(
+                                    text = assigned.phoneNumber,
+                                    fontSize = 12.sp,
+                                    color = DialerTextSecondary
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (assigned != null) "Change" else "Add",
+                            color = DialerGreen,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    selectingDigit?.let { digit ->
+        AlertDialog(
+            onDismissRequest = { selectingDigit = null },
+            containerColor = Color.White,
+            title = { Text("Assign Speed Dial $digit") },
+            text = {
+                LazyColumn(modifier = Modifier.height(260.dp)) {
+                    item {
+                        TextButton(
+                            onClick = {
+                                onAssignSpeedDial(digit, null)
+                                selectingDigit = null
+                            }
+                        ) {
+                            Text("Clear assignment", color = DialerTextSecondary)
+                        }
+                    }
+                    items(contacts, key = { it.id }) { contact ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onAssignSpeedDial(digit, contact)
+                                    selectingDigit = null
+                                }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(contact.name, fontWeight = FontWeight.Medium)
+                                Text(contact.phoneNumber, fontSize = 12.sp, color = DialerTextSecondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectingDigit = null }) {
+                    Text("Close", color = DialerGreen)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun AboutScreen(
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val developerName = stringResource(R.string.developer_name)
+    val youtubeUrl = stringResource(R.string.youtube_channel_url)
+    var showLicensesDialog by remember { mutableStateOf(false) }
+
+    val openYoutube: () -> Unit = {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(youtubeUrl)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }.onFailure {
+            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Scaffold(
+        containerColor = Color.White,
+        topBar = {
+            SettingsTopBar(
+                title = stringResource(R.string.about_title),
+                onBack = onBack
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp),
+                contentPadding = PaddingValues(vertical = 8.dp)
+            ) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("about_build_version")
+                    ) {
+                        Text(
+                            text = "Build version",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = DialerTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "V${BuildConfig.VERSION_NAME}",
+                            fontSize = 13.sp,
+                            color = DialerTextSecondary
+                        )
+                    }
+                }
+
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("about_developer_name")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.developer_label),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = DialerTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = developerName,
+                            fontSize = 13.sp,
+                            color = DialerTextSecondary
+                        )
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = openYoutube)
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("about_youtube_button"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.youtube_channel_title),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = DialerTextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = youtubeUrl,
+                                fontSize = 13.sp,
+                                color = DialerTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "Open YouTube",
+                            tint = DialerTextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable { showLicensesDialog = true }
+                            .padding(horizontal = 20.dp, vertical = 14.dp)
+                            .testTag("about_open_source_licenses"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Open source licenses",
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = DialerTextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "License details for open source software",
+                                fontSize = 13.sp,
+                                color = DialerTextSecondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = DialerTextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLicensesDialog) {
+        val openSourceLibraries = remember {
+            listOf(
+                "AndroidX & Jetpack Compose" to "Apache License 2.0",
+                "Material Components for Android" to "Apache License 2.0",
+                "Room Persistence Library" to "Apache License 2.0",
+                "Kotlin Coroutines" to "Apache License 2.0",
+                "OkHttp" to "Apache License 2.0",
+                "libphonenumber" to "Apache License 2.0"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showLicensesDialog = false },
+            containerColor = Color.White,
+            title = { Text("Open source licenses", fontWeight = FontWeight.SemiBold) },
+            text = {
+                LazyColumn(
+                    modifier = Modifier.height(240.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(
+                        items = openSourceLibraries,
+                        key = { it.first },
+                        contentType = { "license_row" }
+                    ) { (lib, license) ->
+                        Column {
+                            Text(
+                                text = lib,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = DialerTextPrimary
+                            )
+                            Text(
+                                text = license,
+                                fontSize = 12.sp,
+                                color = DialerTextSecondary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicensesDialog = false }) {
+                    Text("Close", color = DialerGreen)
+                }
+            }
+        )
+    }
+}

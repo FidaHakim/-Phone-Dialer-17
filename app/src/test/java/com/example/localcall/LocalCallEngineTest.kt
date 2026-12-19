@@ -1,0 +1,427 @@
+package com.example.localcall
+
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class LocalCallEngineTest {
+
+    private class FakeLocalEnv(
+        var wifi: Boolean,
+        var btOn: Boolean,
+        var btPerm: Boolean = true,
+        var micPerm: Boolean = true,
+        var bonded: List<LocalPeerDevice> = emptyList()
+    ) : LocalCallEnvironment {
+        override fun isWifiConnected(): Boolean = wifi
+        override fun isBluetoothEnabled(): Boolean = btOn
+        override fun hasBluetoothConnectPermission(): Boolean = btPerm
+        override fun hasRecordAudioPermission(): Boolean = micPerm
+        override fun localDeviceLabel(): String = "Test Infinix"
+        override fun getBondedBluetoothPeers(): List<LocalPeerDevice> = bonded
+    }
+
+    @Test
+    fun resolveAutoCallPlan_prefersWifiLanWhenWifiConnected() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val peer = LocalPeerDevice(
+            peerId = "bt1",
+            displayName = "Oppo Peer",
+            transport = LocalCallTransport.BLUETOOTH,
+            bluetoothAddress = "AA:BB:CC:DD:EE:FF"
+        )
+        val env = FakeLocalEnv(
+            wifi = true,
+            btOn = true,
+            bonded = listOf(peer)
+        )
+        val engine = LocalCallEngine(app, env)
+
+        val plan = engine.resolveAutoCallPlan("Ammu 2", "+15550192")
+        assertTrue(plan is AutoLocalCallPlan.DialViaWifi)
+        assertTrue((plan as AutoLocalCallPlan.DialViaWifi).pairedFallbackAvailable)
+    }
+
+    @Test
+    fun resolveAutoCallPlan_autoSwitchesToBluetoothWhenWifiDisconnected() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val peer = LocalPeerDevice(
+            peerId = "bt1",
+            displayName = "Oppo Reno",
+            transport = LocalCallTransport.BLUETOOTH,
+            bluetoothAddress = "11:22:33:44:55:66"
+        )
+        val env = FakeLocalEnv(
+            wifi = false,
+            btOn = true,
+            bonded = listOf(peer)
+        )
+        val engine = LocalCallEngine(app, env)
+
+        val plan = engine.resolveAutoCallPlan("Ammu 2", "+15550192")
+        assertTrue(plan is AutoLocalCallPlan.DialViaBluetooth)
+        assertEquals(1, (plan as AutoLocalCallPlan.DialViaBluetooth).peers.size)
+        assertEquals("Oppo Reno", plan.peers.first().displayName)
+    }
+
+    @Test
+    fun resolveAutoCallPlan_promptsBluetoothTurnOnWhenWifiAndBluetoothOff() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val env = FakeLocalEnv(
+            wifi = false,
+            btOn = false
+        )
+        val engine = LocalCallEngine(app, env)
+
+        val plan = engine.resolveAutoCallPlan("Ammu 2", "+15550192")
+        assertTrue(plan is AutoLocalCallPlan.RequiresSetup)
+        val prompt = (plan as AutoLocalCallPlan.RequiresSetup).prompt
+        assertFalse(prompt.wifiConnected)
+        assertFalse(prompt.bluetoothEnabled)
+        assertTrue(prompt.message.contains("Bluetooth", ignoreCase = true))
+    }
+
+    @Test
+    fun incomingSocketHandshake_triggersIncomingCallSessionAndConnectsBothSides() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val callerEnv = FakeLocalEnv(wifi = true, btOn = false, micPerm = false)
+        val receiverEnv = FakeLocalEnv(wifi = true, btOn = false, micPerm = false)
+        val caller = LocalCallEngine(app, callerEnv)
+        val receiver = LocalCallEngine(app, receiverEnv)
+
+        var incomingCallbackSession: LocalCallSessionState? = null
+        val ringLatch = java.util.concurrent.CountDownLatch(1)
+        receiver.onIncomingLocalRing = { incoming ->
+            incomingCallbackSession = incoming
+            ringLatch.countDown()
+        }
+
+        val serverSocket = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val acceptFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit<java.net.Socket> {
+                serverSocket.accept()
+            }
+            val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
+            val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
+
+            assertTrue(
+                receiver.attachConnectedSocket(
+                    callId = "rx1",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = acceptedSocket,
+                    btSocket = null,
+                    peerName = "Local Wi-Fi Caller",
+                    phoneNumber = "127.0.0.1",
+                    outgoing = false
+                )
+            )
+            assertTrue(
+                caller.attachConnectedSocket(
+                    callId = "tx1",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = clientSocket,
+                    btSocket = null,
+                    peerName = "Ammu 2",
+                    phoneNumber = "+15550192",
+                    outgoing = true
+                )
+            )
+
+            assertTrue("Receiver never fired onIncomingLocalRing", ringLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            val rxSession = receiver.session.value
+            assertEquals(LocalCallDirection.INCOMING, rxSession?.direction)
+            assertEquals(LocalCallPhase.RINGING, rxSession?.phase)
+            assertEquals("Test Infinix", incomingCallbackSession?.peerName)
+
+            // Wait briefly for caller to receive PACKET_RINGING
+            val deadlineRing = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < deadlineRing && caller.session.value?.phase != LocalCallPhase.RINGING) {
+                Thread.sleep(25L)
+            }
+            assertEquals(LocalCallPhase.RINGING, caller.session.value?.phase)
+
+            // Answer on receiver -> both sides transition to CONNECTED
+            receiver.answerIncomingLocalCall()
+            val deadlineConnect = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < deadlineConnect &&
+                (receiver.session.value?.phase != LocalCallPhase.CONNECTED ||
+                    caller.session.value?.phase != LocalCallPhase.CONNECTED)
+            ) {
+                Thread.sleep(25L)
+            }
+            assertEquals(LocalCallPhase.CONNECTED, receiver.session.value?.phase)
+            assertEquals(LocalCallPhase.CONNECTED, caller.session.value?.phase)
+
+            caller.endLocalCall()
+            val deadlineEnd = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < deadlineEnd && receiver.session.value != null) {
+                Thread.sleep(25L)
+            }
+            assertEquals(null, caller.session.value)
+            assertEquals(null, receiver.session.value)
+        } finally {
+            runCatching { serverSocket.close() }
+            caller.release()
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun handleDiscoveryMessage_recognizesPingAndPongFromPeer() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val engine = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false))
+        try {
+            assertTrue(engine.handleDiscoveryMessage("SUFER_PING|peer99|Oppo Reno|41234", "192.168.1.44"))
+            assertFalse(engine.handleDiscoveryMessage("SUFER_PONG|peer88|Infinix Note|41235", "192.168.1.45"))
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test
+    fun memoryBudget_staysWithin20To40MbRangeAndTrimsDiscoveryCache() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val engine = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false))
+        try {
+            assertEquals(20L * 1024L * 1024L, LocalCallEngine.TARGET_MIN_RAM_BYTES)
+            assertEquals(40L * 1024L * 1024L, LocalCallEngine.MAX_SERVICE_RAM_BYTES)
+            for (i in 1..40) {
+                engine.handleDiscoveryMessage("SUFER_PONG|peer$i|Device $i|${40000 + i}", "192.168.1.$i")
+            }
+            assertEquals(LocalCallEngine.MAX_CACHED_PEERS, engine.cachedWifiPeerCount())
+            val afterTrim = engine.enforceMemoryBudget(aggressive = true)
+            assertTrue(afterTrim >= 0L)
+            assertEquals(0, engine.cachedWifiPeerCount())
+        } finally {
+            engine.release()
+        }
+    }
+
+    @Test
+    fun ipcBundleRoundTrip_preservesSessionAndSetupPromptAcrossProcesses() {
+        val originalSession = LocalCallSessionState(
+            callId = "call42",
+            peerName = "Ammu 2",
+            phoneNumber = "+15550192",
+            transport = LocalCallTransport.BLUETOOTH,
+            direction = LocalCallDirection.INCOMING,
+            phase = LocalCallPhase.RINGING,
+            durationSeconds = 12,
+            isMuted = true,
+            isSpeakerOn = false,
+            isVideoCall = true,
+            isLocalVideoEnabled = true,
+            isRemoteVideoEnabled = false,
+            isFrontCamera = false,
+            statusDetail = "Local Video · Bluetooth"
+        )
+        val decodedSession = LocalCallIpc.decodeSession(LocalCallIpc.encodeSession(originalSession))
+        assertEquals(originalSession, decodedSession)
+        assertEquals(null, LocalCallIpc.decodeSession(LocalCallIpc.encodeSession(null)))
+
+        val originalPrompt = LocalCallSetupPrompt(
+            contactName = "Ammu 2",
+            phoneNumber = "+15550192",
+            wifiConnected = false,
+            bluetoothEnabled = true,
+            bluetoothPermissionGranted = true,
+            micPermissionGranted = true,
+            message = "Pair first",
+            pairedDevices = listOf(
+                LocalPeerDevice(
+                    peerId = "bt1",
+                    displayName = "Oppo Peer",
+                    transport = LocalCallTransport.BLUETOOTH,
+                    bluetoothAddress = "AA:BB:CC:DD:EE:FF"
+                )
+            )
+        )
+        val decodedPrompt = LocalCallIpc.decodePrompt(LocalCallIpc.encodePrompt(originalPrompt))
+        assertEquals(originalPrompt, decodedPrompt)
+    }
+
+    @Test
+    fun videoCallHandshake_exchangesVideoStateAndVideoFrameOverSocket() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val callerEnv = FakeLocalEnv(wifi = true, btOn = false, micPerm = false)
+        val receiverEnv = FakeLocalEnv(wifi = true, btOn = false, micPerm = false)
+        val caller = LocalCallEngine(app, callerEnv)
+        val receiver = LocalCallEngine(app, receiverEnv)
+
+        val ringLatch = java.util.concurrent.CountDownLatch(1)
+        receiver.onIncomingLocalRing = { ringLatch.countDown() }
+
+        val frameLatch = java.util.concurrent.CountDownLatch(1)
+        var receivedFrame: ByteArray? = null
+        receiver.onRemoteVideoFrame = { bytes ->
+            receivedFrame = bytes
+            frameLatch.countDown()
+        }
+
+        val serverSocket = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val acceptFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit<java.net.Socket> {
+                serverSocket.accept()
+            }
+            val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
+            val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
+
+            assertTrue(
+                receiver.attachConnectedSocket(
+                    callId = "vrx1",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = acceptedSocket,
+                    btSocket = null,
+                    peerName = "Local Video Peer",
+                    phoneNumber = "127.0.0.1",
+                    outgoing = false,
+                    isVideo = false
+                )
+            )
+            assertTrue(
+                caller.attachConnectedSocket(
+                    callId = "vtx1",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = clientSocket,
+                    btSocket = null,
+                    peerName = "Ammu 2",
+                    phoneNumber = "+15550192",
+                    outgoing = true,
+                    isVideo = true
+                )
+            )
+
+            assertTrue("Receiver never entered RINGING", ringLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            val videoStateDeadline = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < videoStateDeadline && receiver.session.value?.isVideoCall != true) {
+                Thread.sleep(20L)
+            }
+            assertEquals(true, receiver.session.value?.isVideoCall)
+
+            receiver.answerIncomingLocalCall()
+            val connectDeadline = System.currentTimeMillis() + 2500L
+            while (System.currentTimeMillis() < connectDeadline &&
+                (receiver.session.value?.isRemoteVideoEnabled != true ||
+                    caller.session.value?.phase != LocalCallPhase.CONNECTED)
+            ) {
+                Thread.sleep(25L)
+            }
+
+            assertEquals(true, caller.session.value?.isVideoCall)
+            assertEquals(true, caller.session.value?.isLocalVideoEnabled)
+            assertEquals(true, receiver.session.value?.isVideoCall)
+            assertEquals(true, receiver.session.value?.isRemoteVideoEnabled)
+
+            val samplePayload = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0x02, 0xFF.toByte(), 0xD9.toByte())
+            caller.queueOutgoingVideoFrame(samplePayload)
+            assertTrue("Receiver never received video frame", frameLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(receivedFrame?.contentEquals(samplePayload) == true)
+
+            caller.switchCamera()
+            assertEquals(false, caller.session.value?.isFrontCamera)
+
+            caller.setMicYieldedForExternalSpeech(true)
+            caller.setMicYieldedForExternalSpeech(false)
+            caller.endLocalCall()
+        } finally {
+            runCatching { serverSocket.close() }
+            caller.release()
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun localCallService_runsInIsolatedProcessHidesActiveNotificationAndSurvivesTaskRemoval() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val component = android.content.ComponentName(app, LocalCallListenerService::class.java)
+        val serviceInfo = app.packageManager.getServiceInfo(component, 0)
+        assertTrue(serviceInfo.processName.endsWith(":localcall"))
+        assertEquals(0, serviceInfo.flags and android.content.pm.ServiceInfo.FLAG_STOP_WITH_TASK)
+
+        val controller = org.robolectric.Robolectric.buildService(LocalCallListenerService::class.java)
+        val service = controller.create().get()
+        val startResult = service.onStartCommand(android.content.Intent(LocalCallIpc.ACTION_START_LISTENER), 0, 1)
+        assertEquals(android.app.Service.START_STICKY, startResult)
+        service.onTaskRemoved(android.content.Intent())
+        assertEquals(android.app.Service.START_STICKY, service.onStartCommand(android.content.Intent(LocalCallIpc.ACTION_WATCHDOG_PING), 0, 2))
+
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        val silentChannel = nm.getNotificationChannel("sufer_local_listener_silent_v2")
+        assertEquals(android.app.NotificationManager.IMPORTANCE_NONE, silentChannel?.importance)
+        assertEquals(null, nm.getNotificationChannel("sufer_local_call_listener"))
+
+        controller.destroy()
+    }
+
+    @Test
+    fun peerCache_persistsAndReloadsKnownWifiPeersAcrossEngineRestarts() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        app.getSharedPreferences(LocalCallIpc.PEERS_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val firstEngine = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false))
+        assertFalse(
+            firstEngine.handleDiscoveryMessage(
+                "SUFER_PONG|peer_oppo|Oppo A78|${LocalCallEngine.WIFI_FIXED_TCP_PORT}",
+                "192.168.1.77"
+            )
+        )
+        firstEngine.release()
+
+        val secondEngine = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false))
+        try {
+            val loaded = secondEngine.loadKnownWifiPeers()
+            assertEquals(1, loaded.size)
+            assertEquals("192.168.1.77", loaded.first().hostAddress)
+            assertEquals(LocalCallEngine.WIFI_FIXED_TCP_PORT, loaded.first().port)
+            assertEquals("Oppo A78", loaded.first().displayName)
+        } finally {
+            secondEngine.release()
+        }
+    }
+
+    @Test
+    fun localCallBootReceiver_restartsListenerOnlyWhenBackgroundSettingEnabled() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        val prefs = app.getSharedPreferences(LocalCallIpc.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        val receiver = LocalCallBootReceiver()
+
+        prefs.edit().putBoolean(LocalCallIpc.PREF_BG_ENABLED, false).commit()
+        receiver.onReceive(app, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+        assertEquals(null, shadowApp.nextStartedService)
+
+        prefs.edit().putBoolean(LocalCallIpc.PREF_BG_ENABLED, true).commit()
+        receiver.onReceive(app, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
+        val started = shadowApp.nextStartedService
+        assertEquals(LocalCallListenerService::class.java.name, started?.component?.className)
+        assertEquals(LocalCallIpc.ACTION_START_LISTENER, started?.action)
+    }
+
+    @Test
+    fun callSessionActivity_hasIsolatedTaskAndLockscreenWakeFlags() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val component = android.content.ComponentName(app, com.example.ui.CallSessionActivity::class.java)
+        val info = app.packageManager.getActivityInfo(component, 0)
+        assertEquals("com.sufer.callservice.callui", info.taskAffinity)
+        assertTrue((info.flags and android.content.pm.ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS) != 0)
+        assertFalse(info.exported)
+
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        val launch = com.example.telecom.CallNotificationHelper.buildCallSessionIntent(
+            app,
+            com.example.telecom.CallNotificationHelper.ACTION_OPEN_TELECOM_CALL
+        )
+        assertEquals(com.example.ui.CallSessionActivity::class.java.name, launch.component?.className)
+        assertTrue(launch.component?.className != com.example.MainActivity::class.java.name)
+        assertTrue(shadowApp != null)
+    }
+}

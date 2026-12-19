@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">Phone</string>
+    <string name="tab_recents">Recents</string>
+    <string name="tab_contacts">Contacts</string>
+    <string name="tab_speed_dial">Speed Dial</string>
+    <string name="filter_all">All</string>
+    <string name="filter_missed_calls">Missed Calls</string>
+    <string name="search_hint">Search contacts or numbers</string>
+    <string name="settings_title">Settings</string>
+    <string name="blocked_title">Blocked</string>
+    <string name="unknown_id_title">Unknown Numbers Identification</string>
+    <string name="caller_id_display_title">Caller ID Display</string>
+    <string name="advanced_settings_title">Advanced Settings</string>
+    <string name="accessibility_title">Accessibility</string>
+    <string name="speed_dial_title">Speed Dial</string>
+    <string name="sim_network_title">SIM &amp; Network Settings</string>
+    <string name="sounds_vibration_title">Sounds &amp; Vibration</string>
+    <string name="carrier_features_title">Carrier Features</string>
+    <string name="real_time_call_translator">Live Call Translator</string>
+    <string name="stop_translating">Stop Translating</string>
+    <string name="ai_noise_reduction">Pure Voice Isolation</string>
+    <string name="ai_noise_reduction_desc">Suppress your background noise during calls</string>
+    <string name="calling_status">Calling…</string>
+    <string name="dialer_customize_title">Dialer Customize</string>
+    <string name="about_title">About</string>
+    <string name="developer_label">Developer</string>
+    <string name="developer_name">SuferSmart</string>
+    <string name="youtube_channel_title">YouTube</string>
+    <string name="youtube_channel_url">https://youtube.com/@sufersmart?si=jVmLrntvuJsAZpc4</string>
+    <string name="ai_features_title">AI Features</string>
+    <string name="ai_features_subtitle">Translation, call summaries, auto-answer, noise suppression &amp; voice tools</string>
+    <string name="ai_call_translation_title">AI Call Translation</string>
+    <string name="ai_call_translation_desc">Real-time/live call translation to help bridge language barriers during calls.</string>
+    <string name="ai_call_summaries_title">AI Call Summaries</string>
+    <string name="ai_call_summaries_desc">Generates recap highlights or summaries after calls alongside call note tools.</string>
+    <string name="ai_auto_answer_title">AI Auto-Answer</string>
+    <string name="ai_auto_answer_desc">Automated call handling and answering support depending on build and settings.</string>
+    <string name="ai_noise_suppression_title">Call Noise Suppression</string>
+    <string name="ai_noise_suppression_desc">Smart Noise Reduction filters background crowds and transit during calls.</string>
+    <string name="ai_social_assistant_title">Social Assistant &amp; Voice Extras</string>
+    <string name="ai_social_assistant_desc">Call recording, social/chat helpers, and voice tone extras where supported.</string>
+</resources>

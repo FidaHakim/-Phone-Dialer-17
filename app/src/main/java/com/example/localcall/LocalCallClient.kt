@@ -1,0 +1,318 @@
+package com.example.localcall
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.util.ArrayDeque
+
+/**
+ * UI-process IPC client for [LocalCallListenerService] running in `android:process=":localcall"`.
+ * Unbinding when the main app closes or is cleared from Recents deliberately leaves the
+ * lightweight `:localcall` service running unless explicitly stopped.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LocalCallClient(private val context: Context) {
+
+    private val appContext = context.applicationContext
+    private val decodeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+
+    private val _session = MutableStateFlow<LocalCallSessionState?>(null)
+    val session: StateFlow<LocalCallSessionState?> = _session.asStateFlow()
+
+    private val _setupPrompt = MutableStateFlow<LocalCallSetupPrompt?>(null)
+    val setupPrompt: StateFlow<LocalCallSetupPrompt?> = _setupPrompt.asStateFlow()
+
+    private val _remoteVideoFrame = MutableStateFlow<ImageBitmap?>(null)
+    val remoteVideoFrame: StateFlow<ImageBitmap?> = _remoteVideoFrame.asStateFlow()
+
+    var onLocalStatusMessage: ((String) -> Unit)? = null
+
+    @Volatile
+    private var serviceMessenger: Messenger? = null
+    @Volatile
+    private var isBound: Boolean = false
+    @Volatile
+    private var lastFlashForCalls: Boolean = true
+    @Volatile
+    private var lastFullscreenCallerId: Boolean = true
+    @Volatile
+    private var decodingFrame: Boolean = false
+
+    private val pendingQueue = ArrayDeque<Pair<Int, Bundle>>()
+
+    private val clientHandler = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            val data = msg.data ?: return
+            when (msg.what) {
+                LocalCallIpc.EVENT_SESSION_STATE -> {
+                    val decoded = LocalCallIpc.decodeSession(data)
+                    _session.value = decoded
+                    if (decoded == null || !decoded.isRemoteVideoEnabled) {
+                        _remoteVideoFrame.value = null
+                    }
+                }
+                LocalCallIpc.EVENT_SETUP_PROMPT -> {
+                    _setupPrompt.value = LocalCallIpc.decodePrompt(data)
+                }
+                LocalCallIpc.EVENT_STATUS_MESSAGE -> {
+                    val text = data.getString(LocalCallIpc.KEY_MESSAGE).orEmpty()
+                    if (text.isNotBlank()) {
+                        onLocalStatusMessage?.invoke(text)
+                    }
+                }
+                LocalCallIpc.EVENT_REMOTE_VIDEO_FRAME -> {
+                    val bytes = data.getByteArray(LocalCallIpc.KEY_VIDEO_FRAME)
+                    if (bytes == null || bytes.isEmpty()) {
+                        _remoteVideoFrame.value = null
+                    } else if (!decodingFrame) {
+                        decodingFrame = true
+                        decodeScope.launch {
+                            try {
+                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                if (bmp != null) {
+                                    _remoteVideoFrame.value = bmp.asImageBitmap()
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                decodingFrame = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val clientMessenger = Messenger(clientHandler)
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val messenger = service?.let { Messenger(it) } ?: return
+            serviceMessenger = messenger
+            sendRaw(
+                LocalCallIpc.MSG_REGISTER_CLIENT,
+                Bundle().apply {
+                    putBoolean(LocalCallIpc.KEY_FLASH_FOR_CALLS, lastFlashForCalls)
+                    putBoolean(LocalCallIpc.KEY_FULLSCREEN_CALLER_ID, lastFullscreenCallerId)
+                },
+                withReplyTo = true
+            )
+            synchronized(pendingQueue) {
+                while (pendingQueue.isNotEmpty()) {
+                    val (what, bundle) = pendingQueue.removeFirst()
+                    sendRaw(what, bundle, withReplyTo = false)
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            serviceMessenger = null
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            serviceMessenger = null
+            isBound = false
+        }
+    }
+
+    fun startPassiveListeners(keepBackgroundAlive: Boolean = true) {
+        val intent = Intent(appContext, LocalCallListenerService::class.java).apply {
+            action = LocalCallIpc.ACTION_START_LISTENER
+        }
+        if (keepBackgroundAlive) {
+            runCatching { ContextCompat.startForegroundService(appContext, intent) }
+                .onFailure { runCatching { appContext.startService(intent) } }
+        }
+        ensureBound()
+        sendCommand(LocalCallIpc.MSG_START_PASSIVE)
+    }
+
+    fun setKeepBackgroundAlive(enabled: Boolean) {
+        if (enabled) {
+            startPassiveListeners(keepBackgroundAlive = true)
+        } else {
+            val stopIntent = Intent(appContext, LocalCallListenerService::class.java).apply {
+                action = LocalCallIpc.ACTION_STOP_LISTENER
+            }
+            runCatching { appContext.startService(stopIntent) }
+        }
+    }
+
+    fun updateFlashForCalls(flashForCalls: Boolean) {
+        lastFlashForCalls = flashForCalls
+        sendCommand(
+            LocalCallIpc.MSG_UPDATE_PREFS,
+            Bundle().apply { putBoolean(LocalCallIpc.KEY_FLASH_FOR_CALLS, flashForCalls) }
+        )
+    }
+
+    fun updateFullscreenCallerId(fullscreenCallerId: Boolean) {
+        lastFullscreenCallerId = fullscreenCallerId
+        sendCommand(
+            LocalCallIpc.MSG_UPDATE_PREFS,
+            Bundle().apply { putBoolean(LocalCallIpc.KEY_FULLSCREEN_CALLER_ID, fullscreenCallerId) }
+        )
+    }
+
+    fun startAutomaticLocalCall(
+        contactName: String,
+        phoneNumber: String,
+        keepBackgroundAlive: Boolean = true,
+        isVideo: Boolean = false
+    ) {
+        startPassiveListeners(keepBackgroundAlive = keepBackgroundAlive)
+        sendCommand(
+            LocalCallIpc.MSG_START_AUTO_CALL,
+            Bundle().apply {
+                putString(LocalCallIpc.KEY_CONTACT_NAME, contactName)
+                putString(LocalCallIpc.KEY_PHONE_NUMBER, phoneNumber)
+                putBoolean(LocalCallIpc.KEY_IS_VIDEO, isVideo)
+            }
+        )
+    }
+
+    fun startBluetoothCallToDevice(
+        contactName: String,
+        phoneNumber: String,
+        bluetoothAddress: String,
+        isVideo: Boolean = false
+    ) {
+        startPassiveListeners(keepBackgroundAlive = true)
+        sendCommand(
+            LocalCallIpc.MSG_START_BT_CALL,
+            Bundle().apply {
+                putString(LocalCallIpc.KEY_CONTACT_NAME, contactName)
+                putString(LocalCallIpc.KEY_PHONE_NUMBER, phoneNumber)
+                putString(LocalCallIpc.KEY_BT_ADDRESS, bluetoothAddress)
+                putBoolean(LocalCallIpc.KEY_IS_VIDEO, isVideo)
+            }
+        )
+    }
+
+    fun dismissSetupPrompt() {
+        _setupPrompt.value = null
+        sendCommand(LocalCallIpc.MSG_DISMISS_PROMPT)
+    }
+
+    fun answerIncomingLocalCall() {
+        sendCommand(LocalCallIpc.MSG_ANSWER_CALL)
+    }
+
+    fun declineIncomingLocalCall() {
+        sendCommand(LocalCallIpc.MSG_DECLINE_CALL)
+    }
+
+    fun silenceIncomingRinger() {
+        sendCommand(LocalCallIpc.MSG_SILENCE_RINGER)
+    }
+
+    fun toggleMute() {
+        sendCommand(LocalCallIpc.MSG_TOGGLE_MUTE)
+    }
+
+    fun toggleSpeaker() {
+        sendCommand(LocalCallIpc.MSG_TOGGLE_SPEAKER)
+    }
+
+    fun toggleLocalVideo(enabled: Boolean? = null) {
+        val bundle = Bundle().apply {
+            if (enabled != null) putBoolean(LocalCallIpc.KEY_IS_LOCAL_VIDEO, enabled)
+        }
+        sendCommand(LocalCallIpc.MSG_TOGGLE_LOCAL_VIDEO, bundle)
+    }
+
+    fun switchLocalCamera() {
+        sendCommand(LocalCallIpc.MSG_SWITCH_CAMERA)
+    }
+
+    fun sendLocalVideoFrame(jpegBytes: ByteArray) {
+        val messenger = serviceMessenger ?: return
+        if (jpegBytes.isEmpty()) return
+        runCatching {
+            val msg = Message.obtain(null, LocalCallIpc.MSG_SEND_VIDEO_FRAME)
+            msg.data = Bundle().apply { putByteArray(LocalCallIpc.KEY_VIDEO_FRAME, jpegBytes) }
+            messenger.send(msg)
+        }
+    }
+
+    fun setMicYieldedForTranslator(yielded: Boolean) {
+        sendCommand(
+            LocalCallIpc.MSG_SET_MIC_YIELD,
+            Bundle().apply { putBoolean(LocalCallIpc.KEY_MIC_YIELDED, yielded) }
+        )
+    }
+
+    fun endLocalCall(reason: String? = null) {
+        _remoteVideoFrame.value = null
+        sendCommand(
+            LocalCallIpc.MSG_END_CALL,
+            Bundle().apply { if (reason != null) putString(LocalCallIpc.KEY_REASON, reason) }
+        )
+    }
+
+    fun unbindKeepingServiceAlive() {
+        _remoteVideoFrame.value = null
+        runCatching { decodeScope.cancel() }
+        if (serviceMessenger != null) {
+            sendRaw(LocalCallIpc.MSG_UNREGISTER_CLIENT, Bundle(), withReplyTo = true)
+        }
+        if (isBound) {
+            runCatching { appContext.unbindService(connection) }
+            isBound = false
+        }
+        serviceMessenger = null
+    }
+
+    private fun ensureBound() {
+        if (isBound) return
+        val intent = Intent(appContext, LocalCallListenerService::class.java)
+        isBound = runCatching {
+            appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        }.getOrDefault(false)
+    }
+
+    private fun sendCommand(what: Int, bundle: Bundle = Bundle()) {
+        ensureBound()
+        val messenger = serviceMessenger
+        if (messenger == null) {
+            synchronized(pendingQueue) {
+                if (pendingQueue.size >= 8) pendingQueue.removeFirst()
+                pendingQueue.addLast(what to bundle)
+            }
+            return
+        }
+        sendRaw(what, bundle, withReplyTo = false)
+    }
+
+    private fun sendRaw(what: Int, bundle: Bundle, withReplyTo: Boolean) {
+        val messenger = serviceMessenger ?: return
+        runCatching {
+            val msg = Message.obtain(null, what)
+            msg.data = bundle
+            if (withReplyTo) msg.replyTo = clientMessenger
+            messenger.send(msg)
+        }.onFailure {
+            serviceMessenger = null
+        }
+    }
+}

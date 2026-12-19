@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a bug, crash, or OEM lockscreen/calling issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting a bug! Please include device and OEM ROM details so we can reproduce it quickly.
+  - type: input
+    id: device
+    attributes:
+      label: Device Model & OEM ROM
+      description: Example: Infinix Hot 30 (XOS 13), OPPO Reno, Pixel 8
+      placeholder: e.g., Infinix Hot 30 · XOS 13
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version
+      placeholder: e.g., Android 13 / Android 14
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Feature
+      options:
+        - Carrier Dialer / Telecom
+        - Lockscreen Full-Screen Call UI
+        - Local Call (Wi-Fi LAN / Bluetooth / Video)
+        - Live Call Translator
+        - Pure Voice Noise Isolation
+        - Contact Posters / UI Performance
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Lock screen and turn display off
+        2. Place an incoming call
+        3. Observe behavior...
+    validations:
+      required: true

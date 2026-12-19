@@ -1,0 +1,6 @@
+{
+  "name": "Phone",
+  "description": "Fast native phone dialer with live call translation, Pure Voice noise isolation, caller identification, and customizable contact posters.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

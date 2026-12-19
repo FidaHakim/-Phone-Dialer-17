@@ -1,0 +1,2344 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest
+    android:compileSdkVersion="36"
+    android:compileSdkVersionCodename="16"
+    coreApp="true"
+    package="com.sh.smart.caller"
+    platformBuildVersionCode="36"
+    platformBuildVersionName="16"
+    xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package
+            android:name="com.transsion.videocallenhancer" />
+        <provider
+            android:authorities="com.trassion.identifynum.provider.MyContentProvider" />
+        <package
+            android:name="com.transsion.aicore.main" />
+        <package
+            android:name="com.transsion.launcher3" />
+        <package
+            android:name="com.android.systemui" />
+        <package
+            android:name="com.transsion.atomiccore" />
+        <package
+            android:name="com.transsion.atomicbrain" />
+        <intent>
+            <action
+                android:name="android.intent.action.MAIN" />
+        </intent>
+        <package
+            android:name="com.transsion.secondaryhome" />
+    </queries>
+    <permission
+        android:name="smartcaller.permission.ussd"
+        android:protectionLevel="normal" />
+    <permission
+        android:name="smartcaller.permission.ulife"
+        android:protectionLevel="normal" />
+    <permission
+        android:name="com.smartcaller.call_filter"
+        android:protectionLevel="normal" />
+    <uses-permission
+        android:name="transsion.aegis.permission.READ_CONTENT" />
+    <!-- Allows the app to call phone numbers without your intervention. This may result in unexpected charges or calls. Note that this doesn't allow the app to call emergency numbers. Malicious apps may cost you money by making calls without your confirmation. -->
+    <uses-permission
+        android:name="android.permission.CALL_PHONE" />
+    <!-- Allows the app to read data about your contacts stored on your phone. Apps will also have access to the accounts on your phone that have created contacts. This may include accounts created by apps you have installed. This permission allows apps to save your contact data, and malicious apps may share contact data without your knowledge. -->
+    <uses-permission
+        android:name="android.permission.READ_CONTACTS" />
+    <!-- Allows the app to modify the data about your contacts stored on your phone. This permission allows apps to delete contact data. -->
+    <uses-permission
+        android:name="android.permission.WRITE_CONTACTS" />
+    <!-- This app can read your call history. -->
+    <uses-permission
+        android:name="android.permission.READ_CALL_LOG" />
+    <!-- Allows the app to modify your phone's call log, including data about incoming and outgoing calls. Malicious apps may use this to erase or modify your call log. -->
+    <uses-permission
+        android:name="android.permission.WRITE_CALL_LOG" />
+    <uses-permission
+        android:name="android.permission.READ_PROFILE" />
+    <uses-permission
+        android:name="android.permission.MANAGE_ACCOUNTS" />
+    <!-- Allows the app to get the list of accounts known by the phone. This may include any accounts created by applications you have installed. -->
+    <uses-permission
+        android:name="android.permission.GET_ACCOUNTS" />
+    <uses-permission
+        android:name="android.permission.GET_ACCOUNTS_PRIVILEGED" />
+    <!-- This app can get your precise location from location services while the app is in use. Location services for your device must be turned on for the app to get location. This may increase battery usage. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- This app can get your approximate location from location services while the app is in use. Location services for your device must be turned on for the app to get location. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Allows the app to create network sockets and use custom network protocols. The browser and other applications provide means to send data to the internet, so this permission is not required to send data to the internet. -->
+    <uses-permission
+        android:name="android.permission.INTERNET" />
+    <!-- Allows the app to communicate with Near Field Communication (NFC) tags, cards, and readers. -->
+    <uses-permission
+        android:name="android.permission.NFC" />
+    <!-- Allows the app to access the phone features of the device. This permission allows the app to determine the phone number and device IDs, whether a call is active, and the remote number connected by a call. -->
+    <uses-permission
+        android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Allows the app to modify global audio settings such as volume and which speaker is used for output. -->
+    <uses-permission
+        android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission
+        android:name="android.permission.MODIFY_PHONE_STATE" />
+    <!-- Allows the app to prevent the phone from going to sleep. -->
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK" />
+    <!-- Allows the app to connect to paired Bluetooth devices -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Allows the app to modify the system's settings data. Malicious apps may corrupt your system's configuration. -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission
+        android:name="android.permission.USE_CREDENTIALS" />
+    <!-- Allows the app to view the configuration of the Bluetooth on the phone, and to make and accept connections with paired devices. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH" />
+    <!-- Allows the app to read the sync settings for an account. For example, this can determine whether the People app is synced with an account. -->
+    <uses-permission
+        android:name="android.permission.READ_SYNC_SETTINGS" />
+    <!-- Allows the app to add messages to your voicemail inbox. -->
+    <uses-permission
+        android:name="com.android.voicemail.permission.ADD_VOICEMAIL" />
+    <uses-permission
+        android:name="com.android.voicemail.permission.WRITE_VOICEMAIL" />
+    <uses-permission
+        android:name="com.android.voicemail.permission.READ_VOICEMAIL" />
+    <uses-permission
+        android:name="android.permission.ALLOW_ANY_CODEC_FOR_PLAYBACK" />
+    <!-- Allows an application to add Homescreen shortcuts without user intervention. -->
+    <uses-permission
+        android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+    <!-- Allows the app to have itself started as soon as the system has finished booting. This can make it take longer to start the phone and allow the app to slow down the overall phone by always running. -->
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Allows the app to send sticky broadcasts, which remain after the broadcast ends. Excessive use may make the phone slow or unstable by causing it to use too much memory. -->
+    <uses-permission
+        android:name="android.permission.BROADCAST_STICKY" />
+    <!-- Allows the app to view information about Wi-Fi networking, such as whether Wi-Fi is enabled and name of connected Wi-Fi devices. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- This app can appear on top of other apps or other parts of the screen. This may interfere with normal app usage and change the way that other apps appear. -->
+    <uses-permission
+        android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Allows the app to display notifications as full screen activities on a locked device -->
+    <uses-permission
+        android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission
+        android:name="android.permission.READ_PRIVILEGED_PHONE_STATE" />
+    <uses-permission
+        android:name="com.transsion.theme.READ_VSINFO" />
+    <uses-permission
+        android:name="android.permission.CAPTURE_AUDIO_OUTPUT" />
+    <uses-permission
+        android:name="android.permission.CONTROL_INCALL_EXPERIENCE" />
+    <!-- Allows the app to sample sensor data at a rate greater than 200 Hz -->
+    <uses-permission
+        android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <uses-permission
+        android:name="com.transsion.aivoiceassistant.permission.VOICE_STATE" />
+    <uses-permission
+        android:name="com.android.settings.READ_SUMMARY_PROVIDER" />
+    <uses-permission
+        android:name="com.android.settings.WRITE_SUMMARY_PROVIDER" />
+    <uses-permission
+        android:name="com.transsion.aicore.main.permission.MM_PROVIDER" />
+    <uses-permission
+        android:name="spacesaver.SnapshotAppInfoProvider.READ_PERMISSION" />
+    <uses-permission
+        android:name="spacesaver.SnapshotAppInfoProvider.WRITE_PERMISSION" />
+    <uses-permission
+        android:name="android.permission.STATUS_BAR" />
+    <!-- This app can take pictures and record videos using the camera while the app is in use. -->
+    <uses-permission
+        android:name="android.permission.CAMERA" />
+    <uses-permission
+        android:name="android.permission.STOP_APP_SWITCHES" />
+    <!-- Allows the app to control the vibrator. -->
+    <uses-permission
+        android:name="android.permission.VIBRATE" />
+    <!-- This app can record audio using the microphone while the app is in use. -->
+    <uses-permission
+        android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_WALLPAPER_INTERNAL" />
+    <uses-permission
+        android:name="com.transsion.tranfacmode.permission.PROVIDER" />
+    <uses-permission
+        android:name="com.transsion.aicore.permission.LLM_SUPPORT" />
+    <uses-permission
+        android:name="android.permission.INTERACT_ACROSS_USERS" />
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission
+        android:name="android.permission.USE_RESERVED_DISK" />
+    <!-- Allows an app to see all installed packages. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission
+        android:name="android.permission.STATUS_BAR_SERVICE" />
+    <uses-permission
+        android:name="com.android.dialer.permission.DIALER_ORIGIN"
+        android:protectionLevel="signature" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL"
+        android:minSdkVersion="34" />
+    <!-- Allows the app to route its calls through the system in order to improve the calling experience. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_OWN_CALLS"
+        android:minSdkVersion="34" />
+    <!-- Allows the app to make use of foreground services. -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.START_VIDEO_SERVICE" />
+    <uses-permission
+        android:name="android.permission.START_VIDEO_ENHANCER_SERVICE" />
+    <uses-permission
+        android:name="com.transsion.videocallenhancer.VIDEOCALL_ENHANCER" />
+    <!-- Allows the app to configure the local Bluetooth phone, and to discover and pair with remote devices. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN" />
+    <uses-permission
+        android:name="android.permission.SET_DEFAULT_ACCOUNT_FOR_CONTACTS" />
+    <!-- Allows the app to read image files from your shared storage. -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Allows the app to read video files from your shared storage. -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Allows the app to read audio files from your shared storage. -->
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- Allows the app to read the contents of your shared storage. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- Allows the app to write the contents of your shared storage. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <!-- Allows a publisher app to access a valid advertising ID directly or indirectly. -->
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID" />
+    <!-- Allows the app to show notifications -->
+    <uses-permission
+        android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission
+        android:name="com.transsion.aivoiceassistant.permission.BIND_FLOATWINDOW_SERVICE" />
+    <uses-permission
+        android:name="com.transsion.ella.permission.BIND_WAKEUP_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission
+        android:name="android.permission.CAPTURE_AUDIO_OUTPUT" />
+    <uses-permission
+        android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <permission
+        android:name="com.sh.smart.caller.permission.READ_AUTOANSWER_SETTING"
+        android:protectionLevel="normal" />
+    <uses-permission
+        android:name="com.transsion.permission.atomiccore.safe" />
+    <uses-permission
+        android:name="com.transsion.aicore.main.permission.LM_RECEIVER" />
+    <uses-permission
+        android:name="com.transsion.cloudserver.permission.CLOUD_SYNC_STATUS" />
+    <original-package
+        android:name="com.android.contacts" />
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+    <permission
+        android:name="com.transsion.assist.permission.READ_ASSIST_DATA"
+        android:protectionLevel="normal" />
+    <!-- This app can read all calendar events stored on your phone and share or save your calendar data. -->
+    <uses-permission
+        android:name="android.permission.READ_CALENDAR" />
+    <!-- This app can add, remove, or change calendar events on your phone. This app can send messages that may appear to come from calendar owners, or change events without notifying their owners. -->
+    <uses-permission
+        android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission
+        android:name="com.transsion.calendar.permission.IMPORT_CONTACT_SCHEDULE" />
+    <!-- Allows the app to view information about network connections such as which networks exist and are connected. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Allows the app to change the state of network connectivity. -->
+    <uses-permission
+        android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <permission
+        android:name="transsion.aegis.permission.READ_CONTENT"
+        android:protectionLevel="signatureOrSystem" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission
+        android:name="android.permission.QUERY_USERS" />
+    <uses-permission
+        android:name="com.transsion.aicore.permission.RUN_STATES" />
+    <meta-data
+        android:name="tran_widgets_transsionui_version"
+        android:value="16.3.0.10" />
+    <meta-data
+        android:name="tran_gdpr_version"
+        android:value="1.0.34.24" />
+    <!-- allow app to read dsc provider -->
+    <uses-permission
+        android:name="com.transsion.dataservice.permission.READ" />
+    <!-- allow app to write dsc provider -->
+    <uses-permission
+        android:name="com.transsion.dataservice.permission.WRITE" />
+    <meta-data
+        android:name="tran_athena_version"
+        android:value="3.1.0.7" />
+    <permission
+        android:name="com.sh.smart.caller.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        android:protectionLevel="signature" />
+    <uses-permission
+        android:name="com.sh.smart.caller.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
+    <!-- Allows this app to read Google service configuration data. -->
+    <uses-permission
+        android:name="com.google.android.providers.gsf.permission.READ_GSERVICES" />
+    <meta-data
+        android:name="tran_gslb_version"
+        android:value="1.0.2.6" />
+    <meta-data
+        android:name="tran_coreutil_version"
+        android:value="1.0.61.09" />
+    <uses-permission
+        android:name="tech.palm.cloud.READ_CONTENTPROVIDER" />
+    <!-- Allow the app getting Infinix ID -->
+    <uses-permission
+        android:name="com.palm.id.READ_ACCOUNT_PROVIDER" />
+    <meta-data
+        android:name="tran_json_version"
+        android:value="1.0.5.01" />
+    <application
+        android:label="@string/applicationLabel"
+        android:icon="@mipmap/permisson_guide_icon"
+        android:name="com.android.dialer.binary.aosp.AospDialerApplication"
+        android:taskAffinity="android.task.contacts"
+        android:screenOrientation="portrait"
+        android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:largeHeap="true"
+        android:supportsRtl="true"
+        android:extractNativeLibs="false"
+        android:usesCleartextTraffic="true"
+        android:resizeableActivity="true"
+        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+        android:usesNonSdkApi="true"
+        android:requestLegacyExternalStorage="true">
+        <receiver
+            android:name="com.incallui.ai.ella.EllaKeyReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.action.AI_PHONE_DIALER_RT_TRANSLATION" />
+                <action
+                    android:name="com.transsion.intent.action.AI_PHONE_DIALER_CALL_SUMMARY" />
+                <action
+                    android:name="com.transsion.intent.action.AI_PHONE_DIALER_CALL_DENOISE" />
+                <action
+                    android:name="com.transsion.intent.action.AI_PHONE_DIALER_CALL_ONLY_VOICE" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="com.transsion.intent.category.LANGUAGE_en" />
+                <category
+                    android:name="com.transsion.intent.category.LANGUAGE_fr" />
+                <category
+                    android:name="com.transsion.intent.category.LANGUAGE_ar" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.smartcallerpro.receiver.AssistFloatViewReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.assist.SHOW_FLOAT_VIEW" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="com.android.dialer.app.calllog.TodayCustomerCallsActivity"
+            android:exported="false"
+            android:enableOnBackInvokedCallback="false">
+            <intent-filter>
+                <action
+                    android:name="com.sh.smart.caller.action.TODAY_CUSTOMER_CALLS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.AISummarySettingActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerAIFunctionActivity"
+            android:resizeableActivity="false"
+            android:enableOnBackInvokedCallback="false">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.DIALER_SUMMARY" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.AIAnswerSettingActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerAIFunctionActivity"
+            android:enableOnBackInvokedCallback="false">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.DIALER_AUTO_ANSWER" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name="com.android.incallui.autoanswer.AutoAnswerProvider"
+            android:readPermission="com.sh.smart.caller.permission.READ_AUTOANSWER_SETTING"
+            android:exported="true"
+            android:authorities="com.sh.smart.caller.AutoAnswerProvider" />
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.SoundSelectSettingActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.AIAnswerSettingActivity" />
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.PersonalizationSettingActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.AIAnswerSettingActivity" />
+        <property
+            android:name="android.window.PROPERTY_ACTIVITY_EMBEDDING_SPLITS_ENABLED"
+            android:value="true" />
+        <profileable
+            android:shell="true" />
+        <meta-data
+            android:name="android.supports_size_changes"
+            android:value="true" />
+        <meta-data
+            android:name="com.transsion.feature.fold.access_pocket_display"
+            android:value="true" />
+        <meta-data
+            android:name="com.transsion.appkey"
+            android:value="npaKK6veLy0vdGzIwXY91ZkAHpa6yC6qiAu8wmluIKSQwnSNHAJajM05wlKS0+eByo8qvmc/VDmMDTr7C4nVN4mDFpHQylVw4aVlF7PNdYyyrKBoLnV/G1ufsxipMnU5xgZADVmSMcowsFr6mQ2pnDeuetwTmxQLh8GP7hJ2ZNI=" />
+        <meta-data
+            android:name="go"
+            android:value="full" />
+        <meta-data
+            android:name="abi"
+            android:value="arm64v8a" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar_Splash"
+            android:label="@string/main_activity_label"
+            android:name="com.android.dialer.main.impl.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|screenLayout|screenSize|smallestScreenSize"
+            android:windowSoftInputMode="adjustNothing|stateAlwaysHidden"
+            android:resizeableActivity="false"
+            android:directBootAware="true">
+            <intent-filter>
+                <action
+                    android:name="com.android.dialer.main.impl.MAIN" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.DIAL" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/phone" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.DIAL" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="voicemail" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.DIAL" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.MAIN" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.LAUNCHER" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <action
+                    android:name="android.intent.action.DIAL" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/calls" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.CALL_BUTTON" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.phone.action.TOUCH_DIALER" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.phone.action.RECENT_CALLS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <meta-data
+                android:name="com.android.keyguard.layout"
+                android:resource="@layout/keyguard_preview" />
+            <meta-data
+                android:name="com.transsion.feature.transition.force_enable_custom_transition"
+                android:value="true" />
+            <layout
+                android:minWidth="270.0dip"
+                android:minHeight="400.0dip" />
+        </activity>
+        <activity-alias
+            android:label="@string/contact_app_label"
+            android:icon="@drawable/contact_icon_launcher"
+            android:name="com.android.dialer.ContactMainActivity"
+            android:exported="true"
+            android:targetActivity="com.android.dialer.main.impl.MainActivity">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.MAIN" />
+                <category
+                    android:name="android.intent.category.LAUNCHER" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <category
+                    android:name="android.intent.category.APP_CONTACTS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_DEFAULT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_CONTACTS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_ALL_CONTACTS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_CONTACTS_WITH_PHONES" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_STARRED" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_FREQUENT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.LIST_STREQUENT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.TAB" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.SEARCH" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.SEARCH" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/group" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.EDIT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/group" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.INSERT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/group" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.searchable"
+                android:resource="@xml/searchable" />
+        </activity-alias>
+        <activity-alias
+            android:name="com.android.dialer.app.DialtactsActivity"
+            android:exported="true"
+            android:targetActivity="com.android.dialer.main.impl.MainActivity" />
+        <activity-alias
+            android:name="com.android.dialer.DialtactsActivity"
+            android:exported="true"
+            android:targetActivity="com.android.dialer.main.impl.MainActivity" />
+        <activity
+            android:name="com.android.dialer.main.impl.MainPlaceHolderActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|screenLayout|screenSize|smallestScreenSize"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:resizeableActivity="false" />
+        <activity
+            android:theme="@style/MaskStyle"
+            android:name="com.android.dialer.main.impl.MarkForSlitActivity" />
+        <activity
+            android:theme="@style/OS_Theme_XOS_AppCompat"
+            android:label="@string/call_during"
+            android:name="com.smartcallerpro.osOldFeature.cardpackage.simboard.detail.calldetail.SIMBoardCallDetailActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/traffic_detail"
+            android:name="com.smartcallerpro.osOldFeature.cardpackage.simboard.detail.traffic.TrafficDetailActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/Theme.CallSubjectDialogTheme"
+            android:name="com.android.contacts.common.dialog.CallSubjectDialog"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/licenseActivityLabel"
+            android:name="com.android.dialer.about.LicenseMenuActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/licenseActivityLabel"
+            android:name="com.android.dialer.about.LicenseActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/DialtactsTheme"
+            android:label="@string/action_menu_call_history_description"
+            android:name="com.android.dialer.app.calllog.CallLogActivity" />
+        <receiver
+            android:name="com.android.dialer.app.calllog.CallLogReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.NEW_VOICEMAIL" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/voicemail"
+                    android:scheme="content"
+                    android:host="com.android.voicemail" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/voicemails"
+                    android:scheme="content"
+                    android:host="com.android.voicemail" />
+            </intent-filter>
+            <intent-filter
+                android:priority="100">
+                <action
+                    android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:theme="@style/Theme.AppCompat.Translucent"
+            android:name="com.android.dialer.app.calllog.CallLogNotificationsActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+        <service
+            android:name="com.android.dialer.app.calllog.CallLogNotificationsService"
+            android:exported="false"
+            android:directBootAware="true" />
+        <service
+            android:name="com.android.dialer.app.calllog.VoicemailNotificationJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name="com.android.dialer.app.calllog.MissedCallNotificationReceiver"
+            android:exported="true"
+            android:directBootAware="true">
+            <intent-filter>
+                <action
+                    android:name="android.telecom.action.SHOW_MISSED_CALLS_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="com.android.dialer.commandline.CommandLineReceiver"
+            android:exported="false" />
+        <meta-data
+            android:name="supports_per_number_preferred_account"
+            android:value="true" />
+        <meta-data
+            android:name="com.android.dialer.SUPPORTS_PREFERRED_SIM"
+            android:value="true" />
+        <meta-data
+            android:name="com.android.dialer.PREFERRED_SIM_FALLBACK_AUTHORITY"
+            android:value="com.android.dialer.preferredsimfallback" />
+        <activity
+            android:theme="@style/xos_call_contact_theme"
+            android:label=""
+            android:name="com.android.dialer.shortcuts.CallContactActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <service
+            android:name="com.android.dialer.simulator.impl.SimulatorConnectionService"
+            android:permission="android.permission.BIND_CONNECTION_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="android.telecomm.ConnectionService" />
+            </intent-filter>
+        </service>
+        <activity
+            android:theme="@style/Theme.InCallScreen.transparent"
+            android:label="@string/phoneAppLabel"
+            android:name="com.android.incallui.InCallActivity"
+            android:exported="false"
+            android:taskAffinity="com.android.incallui"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenLayout|screenSize"
+            android:windowSoftInputMode="stateHidden"
+            android:hardwareAccelerated="true"
+            android:resizeableActivity="false"
+            android:directBootAware="true"
+            android:showWhenLocked="true">
+            <meta-data
+                android:name="com.transsion.feature.transition.force_enable_custom_transition"
+                android:value="true" />
+            <meta-data
+                android:name="com.transsion.feature.fold.launch_into_pocket"
+                android:value="true" />
+            <meta-data
+                android:name="tranLayoutInDisplayCutoutMode"
+                android:value="always" />
+            <meta-data
+                android:name="com.transsion.foldscreen.respect_orientation_when_embedding_enabled"
+                android:value="true" />
+            <meta-data
+                android:name="com.transsion.feature.startingwindow.force_disable_preview"
+                android:value="true" />
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/manageConferenceLabel"
+            android:name="com.android.incallui.ManageConferenceActivity"
+            android:exported="false"
+            android:taskAffinity="com.android.incallui"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:resizeableActivity="false"
+            android:directBootAware="true" />
+        <service
+            android:name="com.android.incallui.InCallServiceImpl"
+            android:permission="android.permission.BIND_INCALL_SERVICE"
+            android:exported="true"
+            android:directBootAware="true"
+            android:foregroundServiceType="phoneCall">
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
+                android:value="false" />
+            <meta-data
+                android:name="android.telecom.INCLUDE_EXTERNAL_CALLS"
+                android:value="true" />
+            <intent-filter>
+                <action
+                    android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
+        <activity
+            android:theme="@style/Theme.Incall.DialogHolder"
+            android:name="com.android.incallui.AudioRouteSelectorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <activity
+            android:theme="@style/Theme.Incall.DialogHolder"
+            android:name="com.android.incallui.PostCharDialogActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
+        <receiver
+            android:name="com.android.incallui.NotificationBroadcastReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+        <receiver
+            android:name="com.incallui.utils.CardGuideReceiver"
+            android:exported="false"
+            android:directBootAware="true" />
+        <receiver
+            android:name="com.android.incallui.ReturnToCallActionReceiver"
+            android:exported="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/dialer_settings_label"
+            android:name="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.android.dialer.main.impl.MainActivity">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.DIALER_SETTINGS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/caller_display"
+            android:name="com.smartcallerpro.OSV8.OS8_6.setting.OS86CallDisplaySettingActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:enableOnBackInvokedCallback="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/voicemail_advanced_settings_title"
+            android:name="com.smartcallerpro.osOldFeature.settings.NewAdvancedSettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity"
+            android:enableOnBackInvokedCallback="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/call_ai_assistant"
+            android:name="com.smartcallerpro.osOldFeature.settings.NewDialerAIFunctionActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity"
+            android:resizeableActivity="false"
+            android:enableOnBackInvokedCallback="false">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.DIALER_AI_FUNCTION" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/ai_assistant"
+            android:name="com.smartcallerpro.osOldFeature.settings.AssistSettingsActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:enableOnBackInvokedCallback="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/assist_exempt_summary_customers_title"
+            android:name="com.smartcallerpro.osOldFeature.settings.ExemptSummaryCustomersActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="false"
+            android:enableOnBackInvokedCallback="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/call_ai_assistant"
+            android:name="com.smartcallerpro.osOldFeature.settings.FlashCallSettingActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.intent.DIALER_FLASH_CALL" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/fold_settings_title"
+            android:name="com.smartcallerpro.osOldFeature.settings.FoldSettingsActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity">
+            <intent-filter>
+                <action
+                    android:name="com.smartcallerpro.FoldSettingsActivity" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/about_phone_label"
+            android:name="com.smartcallerpro.osOldFeature.settings.NewAboutSettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:parentActivityName="com.smartcallerpro.osOldFeature.settings.NewDialerSettingsActivity" />
+        <activity
+            android:theme="@style/OS_Theme_XOS_AppCompat"
+            android:label="@string/tab_speed_dial"
+            android:name="com.smartcallerpro.OSV8.quickdial.OS8QuickDialActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.android.dialer.testutil.ISOChooseActivity" />
+        <service
+            android:name="com.incallui.answer.FloatWindowService"
+            android:foregroundServiceType="camera" />
+        <service
+            android:name="com.incallui.fold.UnfoldBackService"
+            android:foregroundServiceType="shortService" />
+        <service
+            android:name="com.smartcaller.base.main.BaseFlipBackService"
+            android:foregroundServiceType="shortService" />
+        <meta-data
+            android:name="com.transsion.foldscreen.allow_rotation_on_inner_screen"
+            android:value="true" />
+        <meta-data
+            android:name="com.transsion.foldscreen.allow_activity_resizable_when_task_unresizable"
+            android:value="true" />
+        <receiver
+            android:name="com.android.dialer.notification.ConfigureChangedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="com.incallui.recorder.CallRecorderService"
+            android:permission="android.permission.PROCESS_CALL_RECORD"
+            android:exported="true"
+            android:foregroundServiceType="microphone" />
+        <provider
+            android:name="com.incallui.atomiccore.DialerAtomicCoreCardClientProvider"
+            android:permission="com.transsion.permission.atomiccore.safe"
+            android:enabled="true"
+            android:exported="true"
+            android:authorities="com.incallui.atomiccore.DialerAtomicCoreCardClientProvider">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.atomiccore.action.ATOMIC_CARD" />
+            </intent-filter>
+        </provider>
+        <service
+            android:name="com.incallui.atomiccore.AtomicCoreCardService"
+            android:foregroundServiceType="shortService" />
+        <service
+            android:name="com.incallui.satellite.atomic.SatelliteAtomicCoreCardService"
+            android:foregroundServiceType="shortService" />
+        <meta-data
+            android:name="atomicSwitchConfig"
+            android:resource="@xml/atomic_switch_config" />
+        <activity
+            android:theme="@style/LiveCaption"
+            android:name="com.livecaption.ui.LiveCaptionActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize"
+            android:autoRemoveFromRecents="true"
+            android:showWhenLocked="true">
+            <meta-data
+                android:name="com.transsion.feature.transition.force_enable_custom_transition"
+                android:value="true" />
+        </activity>
+        <activity
+            android:name="com.livecaption.ui.SettingsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.livecaption.ui.VoiceActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.livecaption.ui.FirstOpenTranslateDialog"
+            android:exported="false"
+            android:configChanges="uiMode" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.smartcallerpro.osOldFeature.assist.AssistAddContactBottomSheetDialog"
+            android:exported="false"
+            android:configChanges="uiMode" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.smartcallerpro.osOldFeature.assist.AssistEditCustomerTagsBottomSheetDialog"
+            android:exported="false"
+            android:configChanges="uiMode" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.smartcallerpro.osOldFeature.assist.AssistCallSummaryPermissionDialog"
+            android:exported="false"
+            android:configChanges="uiMode" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.smartcallerpro.osOldFeature.assist.ExemptSummaryCustomersAddBottomSheetDialog"
+            android:exported="false"
+            android:configChanges="uiMode" />
+        <activity
+            android:theme="@style/APP_OS_THEME_XOS_NoActionBar"
+            android:name="com.incallui.satellite.SatelliteInCallActivity"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:screenOrientation="portrait"
+            android:configChanges="fontScale|layoutDirection|locale|screenLayout|uiMode"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:name="com.smartcallerpro.osOldFeature.settings.FlashMessageSettingActivity"
+            android:exported="false" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:name="com.smartcallerpro.osOldFeature.settings.FlashMessageDeleteActivity"
+            android:exported="false" />
+        <receiver
+            android:name="com.android.dialer.app.calllog.NotificationCloseReceiver"
+            android:exported="true" />
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.CallRecordSettingActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.NumberChanceActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.smartcallerpro.osOldFeature.settings.CallRecordContactSelectActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.transsion.contacts.detail.ContactDetailPlaceHolderActivity"
+            android:exported="false"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:resizeableActivity="true" />
+        <activity
+            android:theme="@style/PeopleThemeAppCompat_Hios"
+            android:name="com.android.contacts.activities.PeopleActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:alwaysRetainTaskState="true"
+            android:windowSoftInputMode="adjustNothing"
+            android:visibleToInstantApps="true" />
+        <activity-alias
+            android:name="com.android.contacts.DialtactsContactsEntryActivity"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.PeopleActivity" />
+        <activity-alias
+            android:name="com.android.contacts.activities.ContactsFrontDoor"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.PeopleActivity" />
+        <activity-alias
+            android:name="com.android.contacts.ContactsListActivity"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.PeopleActivity" />
+        <activity
+            android:theme="@style/ContactPickerTheme_Hios"
+            android:name="com.android.contacts.activities.ContactSelectionActivity"
+            android:exported="true"
+            android:clearTaskOnLaunch="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustNothing"
+            android:uiOptions="splitActionBarWhenNarrow"
+            android:resizeableActivity="true"
+            android:visibleToInstantApps="true">
+            <meta-data
+                android:name="android.app.shortcuts.new_config"
+                android:value="true" />
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.INSERT_OR_EDIT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/raw_contact" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.PICK" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/phone_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/phone" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/postal-address_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/postal-address" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/email_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/group" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.GET_CONTENT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/phone_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/phone" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/postal-address_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/postal-address" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.JOIN_CONTACT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:label="@string/shortcutMessageContact"
+            android:icon="@drawable/logo_quick_contacts_mail_color_44in48dp"
+            android:name="alias.MessageShortcut"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.ContactSelectionActivity">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:label="@string/shortcutDialContact"
+            android:icon="@drawable/logo_quick_contacts_dialer_color_44in48dp"
+            android:name="alias.DialShortcut"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.ContactSelectionActivity">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.CAR_MODE" />
+            </intent-filter>
+        </activity-alias>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/dialer_settings_label"
+            android:name="com.android.contacts.preference.ContactsPreferenceActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize">
+            <intent-filter>
+                <action
+                    android:name="contact.intent.action.SETTING" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/setting_about"
+            android:name="com.android.contacts.preference.AboutContactsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenSize" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/activity_title_licenses"
+            android:name="com.android.contacts.activities.LicenseActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ContactListFilterTheme_Hios"
+            android:label="@string/activity_title_contacts_filter"
+            android:name="com.android.contacts.list.AccountFilterActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ContactListFilterTheme_Hios"
+            android:label="@string/custom_list_filter"
+            android:name="com.android.contacts.list.CustomContactListFilterActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/PeopleTheme_Hios"
+            android:name="com.android.contacts.activities.RequestPermissionsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.android.contacts.activities.RequestImportVCardPermissionsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.android.contacts.activities.CallRecordRequestPermissionsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="true" />
+        <activity
+            android:theme="@style/OS_XOS_Base_Theme_Dialog"
+            android:name="com.android.contacts.activities.ShowOrCreateActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.SHOW_OR_CREATE_CONTACT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:scheme="mailto" />
+                <data
+                    android:scheme="tel" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/Theme.QuickContact_Hios"
+            android:icon="@drawable/contact_icon_launcher"
+            android:name="com.transsion.contacts.detail.ContactDetailActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.QUICK_CONTACT" />
+                <action
+                    android:name="android.provider.action.QUICK_CONTACT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/raw_contact" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name="com.android.contacts.quickcontact.QuickContactBroadcastReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="com.android.contacts.interactions.OnBootOrUpgradeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action
+                    android:name="android.intent.action.LOCALE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:theme="@style/ContactEditorAccountsChangedActivityTheme_Hios"
+            android:name="com.android.contacts.activities.ContactEditorAccountsChangedActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:theme="@style/EditorActivityTheme_Hios"
+            android:name="com.android.contacts.activities.ContactEditorActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.INSERT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/raw_contact" />
+            </intent-filter>
+        </activity>
+        <activity-alias
+            android:name="com.android.contacts.activities.CompactContactEditorActivity"
+            android:exported="true"
+            android:targetActivity="com.android.contacts.activities.ContactEditorActivity">
+            <intent-filter
+                android:priority="-1">
+                <action
+                    android:name="android.intent.action.INSERT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/raw_contact" />
+            </intent-filter>
+        </activity-alias>
+        <activity
+            android:theme="@style/TransparentThemeAppCompat_Hios"
+            android:name="com.android.contacts.activities.ContactEditorSpringBoardActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.EDIT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/raw_contact" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name="com.android.contacts.util.EmptyService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.android.contacts.ContactSaveService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.android.contacts.SimImportService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+        <activity
+            android:theme="@style/TransparentThemeAppCompat_Hios"
+            android:label="@string/attach_photo_dialog_title"
+            android:name="com.android.contacts.activities.AttachPhotoActivity"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.ATTACH_DATA" />
+                <data
+                    android:mimeType="image/*" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/ImportVCardTheme_Hios"
+            android:name="com.android.contacts.vcard.ImportVCardActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|mcc|mnc|orientation|screenLayout|screenSize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <data
+                    android:mimeType="text/directory" />
+                <data
+                    android:mimeType="text/vcard" />
+                <data
+                    android:mimeType="text/x-vcard" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:name="com.android.contacts.vcard.NfcImportVCardActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="android.nfc.action.NDEF_DISCOVERED" />
+                <data
+                    android:mimeType="text/vcard" />
+                <data
+                    android:mimeType="text/x-vcard" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:name="com.android.contacts.vcard.CancelActivity"
+            android:exported="false" />
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:name="com.android.contacts.vcard.SelectAccountActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true" />
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:name="com.android.contacts.vcard.ExportVCardActivity"
+            android:exported="false" />
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:name="com.android.contacts.vcard.ShareVCardActivity"
+            android:exported="false" />
+        <activity
+            android:theme="@style/SimImportTheme_Hios"
+            android:label="@string/sim_import_title"
+            android:name="com.android.contacts.activities.SimImportActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <service
+            android:name="com.android.contacts.vcard.VCardService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="dataSync" />
+        <activity
+            android:theme="@style/NonPhoneActivityTheme"
+            android:name="com.android.contacts.NonPhoneActivity"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter
+                android:priority="-1">
+                <action
+                    android:name="android.intent.action.MAIN" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+            </intent-filter>
+            <intent-filter
+                android:priority="-1">
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="tel" />
+            </intent-filter>
+            <intent-filter
+                android:priority="-1">
+                <action
+                    android:name="android.intent.action.VIEW" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <category
+                    android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/calls" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/Theme.CallSubjectDialogTheme"
+            android:name="com.android.contacts.dialog.CallSubjectDialog"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize|stateVisible">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.VIEW" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name="com.android.contacts.ViewNotificationService"
+            android:permission="android.permission.WRITE_CONTACTS"
+            android:exported="true"
+            android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.VIEW_NOTIFICATION" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/contact" />
+            </intent-filter>
+        </service>
+        <service
+            android:name="com.android.contacts.ContactsJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:exported="false"
+            android:authorities="com.sh.smart.caller.files"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <meta-data
+            android:name="android.nfc.disable_beam_default"
+            android:value="true" />
+        <service
+            android:name="com.sprd.contacts.account.PhoneSyncService"
+            android:exported="true"
+            android:foregroundServiceType="dataSync">
+            <intent-filter>
+                <action
+                    android:name="android.content.SyncAdapter" />
+            </intent-filter>
+            <meta-data
+                android:name="android.content.SyncAdapter"
+                android:resource="@xml/syncadapter_phone" />
+        </service>
+        <activity
+            android:theme="@style/OS_XOS_Base_Theme_Dialog"
+            android:label="@string/label"
+            android:name="com.sprd.contacts.account.PhoneAuthenticatorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true" />
+        <activity
+            android:theme="@style/ContactMultiChoiceTheme_Hios"
+            android:label="@string/contactsList"
+            android:name="com.mediatek.contacts.list.ContactListMultiChoiceActivity"
+            android:exported="true"
+            android:clearTaskOnLaunch="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|mcc|mnc|screenSize"
+            android:uiOptions="splitActionBarWhenNarrow">
+            <intent-filter>
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTICONTACTS" />
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTIEMAILS" />
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTIPHONES" />
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTIDATAS" />
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTIPHONEANDEMAILS" />
+                <action
+                    android:name="mediatek.intent.action.contacts.list.PICKMULTIPHONEANDIMSANDSIPCONTACTS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/contact" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/person" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/phone_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/phone_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/phone" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/postal-address_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/postal-address" />
+                <data
+                    android:mimeType="vnd.android.cursor.dir/email_v2" />
+                <data
+                    android:mimeType="vnd.android.cursor.item/com.orangelabs.rcse.capabilities" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/ContactMultiChoiceTheme_Hios"
+            android:label="@string/contact_group"
+            android:name="com.transsion.contacts.group.ContactGroupListActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.contacts.group.list" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/ContactMultiChoiceTheme_Hios"
+            android:label="@string/contact_group"
+            android:name="com.transsion.contacts.group.GroupMembersActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustPan" />
+        <activity
+            android:theme="@style/ContactMultiChoiceTheme_Hios"
+            android:label="@string/contact_group"
+            android:name="com.transsion.contacts.group.GroupMultiSelectActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.contacts.group.select" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/BackgroundOnlyTheme_Hios"
+            android:label="@string/contactsList"
+            android:name="com.mediatek.contacts.list.service.MultiChoiceConfirmActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait" />
+        <service
+            android:name="com.mediatek.contacts.list.service.MultiChoiceService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
+            android:name="com.mediatek.contacts.simservice.SimProcessorService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/import_export_title"
+            android:name="com.mediatek.contacts.activities.ContactImportExportActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize" />
+        <activity
+            android:theme="@style/OS_THEME_XOS_NoActionBar"
+            android:label="@string/imexport_title"
+            android:name="com.mediatek.contacts.activities.ContactsImportOrExportActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize">
+            <intent-filter>
+                <action
+                    android:name="com.android.contacts.action.IMPORT_EXPORT" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/PeopleTheme_Hios"
+            android:label="@string/aas_custom_title"
+            android:name="com.mediatek.contacts.aas.AasTagActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize"
+            android:uiOptions="splitActionBarWhenNarrow">
+            <intent-filter>
+                <action
+                    android:name="com.mediatek.contacts.action.EDIT_AAS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/RecordingFileTheme_Hios"
+            android:name="com.android.contacts.quickcontact.callrecord.QuickRecordingFileListActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.contacts.action.RECORD_LIST" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/RecordingFileTheme_Hios"
+            android:name="com.android.contacts.quickcontact.callSummary.QuickSummaryFileListActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.contacts.action.SUMMARY_LIST" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/RecordingFileTheme_Hios"
+            android:name="com.android.contacts.quickcontact.rtt.QuickRttConversationListActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true" />
+        <activity
+            android:theme="@style/RecordingFileTheme_Hios"
+            android:name="com.android.contacts.quickcontact.rtt.QuickRttChatMessageActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="locale|mcc|mnc|orientation|screenSize"
+            android:windowSoftInputMode="adjustResize"
+            android:resizeableActivity="true" />
+        <service
+            android:name="com.android.contacts.quickcontact.callrecord.SoundRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <receiver
+            android:name="com.android.contacts.quickcontact.callrecord.SoundRecorderService$MediaButtonReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:theme="@style/PeopleThemeAppCompat_Hios"
+            android:name="com.android.contacts.activities.ContactsQrCodeShareActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/PeopleThemeAppCompat_Hios"
+            android:label="CarlCareTest"
+            android:name="com.android.contacts.activities.CarlCareTextActivity"
+            android:exported="true"
+            android:screenOrientation="portrait" />
+        <meta-data
+            android:name="com.google.android.actions"
+            android:resource="@xml/actions" />
+        <activity
+            android:theme="@style/CONTACT_GROUP_DIALOG_ACTIVITY_XOS"
+            android:name="com.transsion.contacts.group.ContactGroupDialogActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustPan|stateHidden" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.transsion.contacts.group.ContactGroupDialog"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustNothing" />
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.android.contacts.editor.CustomRelationTagDialog"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustNothing" />
+        <activity
+            android:name="com.transsion.contacts.settings.dupcontacts.MergeDupContactsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize" />
+        <activity
+            android:name="com.transsion.contacts.settings.dupcontacts.SelectNumberDupContactListActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.transsion.contacts.settings.dupcontacts.SelectMergeContactsActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.transsion.contacts.settings.dupcontacts.MergeDupContactsResultActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize" />
+        <activity
+            android:name="com.transsion.contacts.multiselect.ContactMultiSelectActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.transsion.contacts.export.ContactsImportActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize" />
+        <activity
+            android:theme="@style/ContactMultiChoiceTheme_Hios"
+            android:label="@string/my_profile"
+            android:name="com.transsion.contacts.myprofile.MyProfileActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:resizeableActivity="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.contacts.action.MYPROFILE" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/CONTACT_BOTTOM_SHEET_DIALOG_HIOS"
+            android:name="com.transsion.os9_0.share.ShareContactBusinessCardDialog" />
+        <provider
+            android:name="com.smartcallerpro.OSV8.Searchhistory.SearchContactHistoryProvider"
+            android:readPermission="android.permission.READ_CONTACTS"
+            android:writePermission="android.permission.WRITE_CONTACTS"
+            android:exported="false"
+            android:multiprocess="false"
+            android:authorities="com.smartcallerpro.OSV8.Searchhistory.SearchContactHistoryProvider" />
+        <activity
+            android:name="com.transsion.contacts.detail.CustomerIdActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="com.transsion.dialer.aegis.AegisSettingsActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:enableOnBackInvokedCallback="false">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.action.aegis_setting" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name="com.transsion.dialer.aegis.WebviewActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize" />
+        <provider
+            android:name="com.trassion.identifynum.provider.MyContentProvider"
+            android:readPermission="transsion.aegis.permission.READ_CONTENT"
+            android:enabled="true"
+            android:exported="true"
+            android:process="com.trassion.aegis"
+            android:authorities="com.trassion.identifynum.provider.MyContentProvider" />
+        <activity
+            android:theme="@style/AEGIS_HIOS_AppCompat"
+            android:name="com.trassion.identifynum.sdk.ui.mark.MarkDialogActivity"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.action.aegis.mark" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/MyDialog"
+            android:name="com.trassion.identifynum.sdk.ui.feedback.FeedbackActivity"
+            android:exported="false" />
+        <activity
+            android:theme="@151781550"
+            android:name="com.trassion.identifynum.sdk.ui.feedback.FeedbackDialogActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustPan">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.action.aegis.feed" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/ULFE_DIALOG_ACTIVITY_XOS"
+            android:name="com.smartcaller.ULife.widgets.PermissionGuideActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/buy_data_bundle"
+            android:name="com.smartcaller.ULife.DataBundle.UCDataBundleActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="uLife test"
+            android:name="com.smartcaller.ULife.Test.ULifeTestMccMncActivity" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:name="com.smartcaller.ULife.More.MoreULifeActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_THEME_XOS_NoActionBar"
+            android:label="@string/top_up"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.TopUpMainActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/choose_operation"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.elec.ChooseElecOperationActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/top_up_history"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.Bill.BillActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/refund_info"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.Refund.RefundActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/pay"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.Pay.ShowPayH5Activity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/privacy_policy_label"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.policy.PolicyActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.elec.FillElecDetailActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.TV.FillTvDetailActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/select_package"
+            android:name="com.smartcaller.ULife.Merchant.TopUp.TV.SelectTvPackageActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/ULife_THEME_XOS_NoActionBar"
+            android:name="com.smartcaller.ULife.ULifeProcessActivity"
+            android:permission="smartcaller.permission.ulife"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action
+                    android:name="smartcaller.intent.action.ulife" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:theme="@style/ULife_Theme_XOS_AppCompat"
+            android:label="@string/top_up"
+            android:name="com.smartcaller.ULife.ULifeV4.MerchantDisplayActivity"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/QUICK_PAY_DIALOG_ACTIVITY_XOS"
+            android:name="com.smartcaller.ULife.ULifeV4.FillPayInfoActivity" />
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:exported="false"
+            android:authorities="com.sh.smart.caller.androidx-startup">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                android:value="androidx.startup" />
+            <meta-data
+                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+                android:value="androidx.startup" />
+        </provider>
+        <service
+            android:name="androidx.work.impl.background.systemalarm.SystemAlarmService"
+            android:enabled="@bool/enable_system_alarm_service_default"
+            android:exported="false"
+            android:directBootAware="false" />
+        <service
+            android:name="androidx.work.impl.background.systemjob.SystemJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="@bool/enable_system_job_service_default"
+            android:exported="true"
+            android:directBootAware="false" />
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:enabled="@bool/enable_system_foreground_service_default"
+            android:exported="false"
+            android:directBootAware="false" />
+        <receiver
+            android:name="androidx.work.impl.utils.ForceStopRunnable$BroadcastReceiver"
+            android:enabled="true"
+            android:exported="false"
+            android:directBootAware="false" />
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryChargingProxy"
+            android:enabled="false"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action
+                    android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$BatteryNotLowProxy"
+            android:enabled="false"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.BATTERY_OKAY" />
+                <action
+                    android:name="android.intent.action.BATTERY_LOW" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$StorageNotLowProxy"
+            android:enabled="false"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.DEVICE_STORAGE_LOW" />
+                <action
+                    android:name="android.intent.action.DEVICE_STORAGE_OK" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxy$NetworkStateProxy"
+            android:enabled="false"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.RescheduleReceiver"
+            android:enabled="false"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="android.intent.action.BOOT_COMPLETED" />
+                <action
+                    android:name="android.intent.action.TIME_SET" />
+                <action
+                    android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.background.systemalarm.ConstraintProxyUpdateReceiver"
+            android:enabled="@bool/enable_system_alarm_service_default"
+            android:exported="false"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="androidx.work.impl.background.systemalarm.UpdateProxies" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver"
+            android:permission="android.permission.DUMP"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="androidx.work.diagnostics.REQUEST_DIAGNOSTICS" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:theme="@style/Theme.SatelliteDark"
+            android:name="com.example.satellite.experience.SatelliteExperienceModeActivity"
+            android:exported="false" />
+        <activity
+            android:name="com.example.satellite.SatelliteOperateActivity"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:autoRemoveFromRecents="true" />
+        <activity
+            android:name="com.example.satellite.mainsetting.SatelliteCallSettingsActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.SatelliteCallSettingsActivity" />
+                <action
+                    android:name="com.android.settings.action.EXTRA_SETTINGS" />
+                <category
+                    android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.transsion.settings.enable.projects"
+                android:resource="@array/projects" />
+            <meta-data
+                android:name="com.transsion.settings.disable.countries"
+                android:resource="@array/disable_counrties" />
+            <meta-data
+                android:name="com.android.settings.keyhint"
+                android:value="preference_com_sh_smartCaller_satelite" />
+            <meta-data
+                android:name="com.android.settings.category"
+                android:value="com.android.settings.category.ia.homepage" />
+            <meta-data
+                android:name="com.transsion.settings.support_multi_users"
+                android:value="false" />
+            <meta-data
+                android:name="com.transsion.settings.support_repair_mode"
+                android:value="false" />
+            <meta-data
+                android:name="com.android.settings.title"
+                android:resource="@string/sate_satellite_network" />
+            <meta-data
+                android:name="com.android.settings.order"
+                android:value="-181" />
+            <meta-data
+                android:name="com.android.settings.icon"
+                android:resource="@drawable/satesetting" />
+            <meta-data
+                android:name="com.transsion.settings.customizeed_settings_value"
+                android:value="tran_satellite_supported" />
+        </activity>
+        <activity
+            android:theme="@style/Theme.SatellitePosition"
+            android:name="com.example.satellite.seachsate.SatellitePositionActivity"
+            android:exported="true"
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:configChanges="uiMode"
+            android:showWhenLocked="true" />
+        <activity
+            android:name="com.example.satellite.seachsate.SatelliteScanActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait" />
+        <activity
+            android:theme="@style/Theme.satellite.transparent"
+            android:name="com.example.satellite.calibration.DeviceCalibrationActivity"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait" />
+        <service
+            android:name="com.example.satellite.atomiccore.SatelliteSecondsUpdateService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <activity
+            android:theme="@style/QUICK_PAY_DIALOG_ACTIVITY_XOS"
+            android:name="com.transsion.QuickPay.Page.QuickPayPageActivity"
+            android:windowSoftInputMode="adjustNothing" />
+        <activity
+            android:theme="@style/TranslucentActivity"
+            android:name="com.trans.phone.extuitls.util.PermissionUtils$PermissionActivity"
+            android:multiprocess="true"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+        <provider
+            android:name="com.transsion.atomiccore.hostsdk.file.provider.FileShareProvider"
+            android:readPermission="com.transsion.permission.atomiccore.safe"
+            android:enabled="true"
+            android:exported="false"
+            android:authorities="com.sh.smart.caller.FileShareProvider"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/tr_provider_file_paths" />
+        </provider>
+        <service
+            android:name="com.transsion.atomiccore.sdk.islandanim.IslandAnimService"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action
+                    android:name="com.transsion.atomiccore.island.action.ANIMATION_START" />
+                <action
+                    android:name="com.transsion.atomiccore.island.action.ANIMATION_END" />
+            </intent-filter>
+        </service>
+        <activity
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:name="com.google.android.gms.common.api.GoogleApiActivity"
+            android:exported="false" />
+        <meta-data
+            android:name="com.google.android.gms.version"
+            android:value="@integer/google_play_services_version" />
+        <provider
+            android:name="com.transsion.aicore.nexusflow.utils.IpcBusinessInitProvider"
+            android:exported="false"
+            android:authorities="com.sh.smart.caller.ipc_business_init" />
+        <uses-library
+            android:name="androidx.window.extensions"
+            android:required="false" />
+        <uses-library
+            android:name="androidx.window.sidecar"
+            android:required="false" />
+        <meta-data
+            android:name="TranServiceVersion"
+            android:value="1.0.10" />
+        <service
+            android:name="com.transsion.athena.aidl.AthenaTrackService" />
+        <service
+            android:name="androidx.room.MultiInstanceInvalidationService"
+            android:exported="false"
+            android:directBootAware="true" />
+        <receiver
+            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+            android:permission="android.permission.DUMP"
+            android:enabled="true"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action
+                    android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="androidx.profileinstaller.action.SKIP_FILE" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+            </intent-filter>
+            <intent-filter>
+                <action
+                    android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+            </intent-filter>
+        </receiver>
+        <meta-data
+            android:name="OxygenBusVersion"
+            android:value="2.0.2" />
+        <service
+            android:name="com.transsion.apiinvoke.ipc.connect.CommonRouterApiService"
+            android:exported="true" />
+        <provider
+            android:name="com.just.agentweb.AgentWebFileProvider"
+            android:exported="false"
+            android:authorities="com.sh.smart.caller.AgentWebFileProvider"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/web_files_public" />
+        </provider>
+        <activity
+            android:theme="@style/actionActivity"
+            android:name="com.just.agentweb.ActionActivity"
+            android:exported="false"
+            android:launchMode="standard"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+        <provider
+            android:name="com.hoffnung.tpms_sdk.InitProvider"
+            android:exported="false"
+            android:multiprocess="true"
+            android:authorities="com.sh.smart.caller.InitProvider" />
+        <provider
+            android:name="tech.palm.cloudsdk.CloudSdkInitProvider"
+            android:exported="false"
+            android:multiprocess="false"
+            android:authorities="com.sh.smart.caller.CloudSdkInitProvider" />
+    </application>
+</manifest>
