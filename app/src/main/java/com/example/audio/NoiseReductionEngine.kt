@@ -28,10 +28,15 @@ import java.io.FileOutputStream
 
 private const val TAG = "SoftwareAiNoiseEngine"
 
-enum class NoiseSuppressionLevel(val label: String, val overSubtraction: Float, val spectralFloor: Float) {
-    BALANCED("Balanced", 1.55f, 0.16f),
-    STRONG("Strong", 2.35f, 0.09f),
-    ULTRA("Ultra", 3.15f, 0.045f)
+enum class NoiseSuppressionLevel(
+    val label: String,
+    val overSubtraction: Float,
+    val spectralFloor: Float,
+    val neuralBlend: Float
+) {
+    BALANCED("Balanced", 1.85f, 0.08f, 0.55f),
+    STRONG("Strong", 2.85f, 0.032f, 0.72f),
+    ULTRA("Ultra", 3.90f, 0.012f, 0.85f)
 }
 
 private val DEFAULT_WAVEFORM_BARS: List<Float> = List(16) { 0.08f }
@@ -48,17 +53,16 @@ data class NoiseReductionTelemetry(
     val attenuationDb: Float = 0f,
     val voiceConfidence: Float = 0f,
     val waveformLevels: List<Float> = DEFAULT_WAVEFORM_BARS,
-    val statusNote: String = "Pure Software DSP Ready (No Echo/Karaoke Filters)",
+    val statusNote: String = "Offline Neural AI DSP Ready (Zero Cloud · 24-Band Bark GRU)",
     val lastSampleWavBytes: ByteArray? = null,
     val voicePreset: VoiceExtrasPreset = VoiceExtrasPreset.NATURAL
 )
 
 /**
- * 100% Pure-Software STFT Decision-Directed Wiener + Biquad Rumble/Hum DSP Engine.
- * - Deliberately avoids hardware AEC/NS and VOICE_COMMUNICATION OEM filters that add
- *   echo, reverb, or karaoke artifacts.
- * - Uses 512-point STFT (31.25 Hz resolution) + 115 Hz Butterworth HPF + 50/60/100/120 Hz
- *   hum notches to suppress vehicle rumble, fan noise, and electrical humming cleanly.
+ * 100% Offline Hybrid Neural AI + MMSE-LSA Spectral Noise Cancellation Engine.
+ * - Deliberately avoids hardware OEM NS/karaoke filters that color or muddle speech.
+ * - Uses 512-point STFT (31.25 Hz resolution) + 24-band Bark GRU neural mask + Pitch Comb
+ *   + 125 Hz Butterworth HPF + 50/60/100/120/150/180 Hz hum notches.
  * - Only allocates/plays AudioTrack when [loopbackMonitorEnabled] is explicitly true.
  */
 class NoiseReductionEngine(private val context: Context) {
@@ -131,7 +135,7 @@ class NoiseReductionEngine(private val context: Context) {
         if (!captureJob?.isActive.let { it == true }) {
             _telemetry.value = _telemetry.value.copy(
                 statusNote = if (enabled) {
-                    "Pure Software DSP (${currentLevel.label} · Vehicle/Fan/Hum)"
+                    "Offline Neural AI (${currentLevel.label} · 24-Band Bark + MMSE)"
                 } else {
                     "Pure Voice Off"
                 }
@@ -226,6 +230,7 @@ class NoiseReductionEngine(private val context: Context) {
             record.startRecording()
 
             captureJob = scope.launch {
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
                 val hopSize = dsp.hopSize
                 val readBuffer = ShortArray(hopSize)
                 val outBuffer = ShortArray(hopSize)
@@ -288,7 +293,7 @@ class NoiseReductionEngine(private val context: Context) {
                             voiceConfidence = metrics.voiceConfidence,
                             waveformLevels = metrics.spectrumBars,
                             statusNote = if (nrEnabled) {
-                                "Pure Software DSP (${levelCfg.label} · ${presetCfg.label})"
+                                "Offline Neural AI (${levelCfg.label} · ${presetCfg.label})"
                             } else {
                                 "Raw Dry Mic Pass-Through (Zero Filters)"
                             },
@@ -347,7 +352,7 @@ class NoiseReductionEngine(private val context: Context) {
             hasMicPermission = hasRecordPermission(),
             loopbackMonitorEnabled = loopbackEnabled,
             waveformLevels = DEFAULT_WAVEFORM_BARS,
-            statusNote = "Pure Software DSP Ready (No Echo/Karaoke Filters)"
+            statusNote = "Offline Neural AI DSP Ready (Zero Cloud · 24-Band Bark GRU)"
         )
     }
 

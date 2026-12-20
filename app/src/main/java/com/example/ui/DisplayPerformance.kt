@@ -20,12 +20,14 @@ fun Activity.enableHighestRefreshRate() {
         }
         val activeDisplay = currentDisplay ?: return
         val currentMode = activeDisplay.mode
-        val matchingModes = activeDisplay.supportedModes.filter {
-            it.physicalWidth == currentMode.physicalWidth &&
-                it.physicalHeight == currentMode.physicalHeight
-        }
-        val bestMode = matchingModes.maxByOrNull { it.refreshRate }
-            ?: activeDisplay.supportedModes.maxByOrNull { it.refreshRate }
+        val supported = activeDisplay.supportedModes
+        val bestMode = supported
+            .filter {
+                it.physicalWidth == currentMode.physicalWidth &&
+                    it.physicalHeight == currentMode.physicalHeight
+            }
+            .maxByOrNull { it.refreshRate }
+            ?: supported.maxByOrNull { it.refreshRate }
             ?: return
 
         val attrs = window.attributes
@@ -34,7 +36,7 @@ fun Activity.enableHighestRefreshRate() {
             attrs.preferredDisplayModeId = bestMode.modeId
             changed = true
         }
-        if (attrs.preferredRefreshRate < bestMode.refreshRate) {
+        if (attrs.preferredRefreshRate != bestMode.refreshRate) {
             attrs.preferredRefreshRate = bestMode.refreshRate
             changed = true
         }

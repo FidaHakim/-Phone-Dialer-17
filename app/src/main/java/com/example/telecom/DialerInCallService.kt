@@ -1,10 +1,8 @@
 package com.example.telecom
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -13,7 +11,6 @@ import android.telecom.Call
 import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
 import android.telecom.InCallService
-import androidx.core.content.ContextCompat
 import com.example.data.preferences.CallerIdDisplayMode
 import com.example.data.preferences.DialerSettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -34,19 +31,32 @@ class DialerInCallService : InCallService() {
     @Volatile
     private var lastLaunchedCallKey: String? = null
 
-    private val postWakeLaunchRetryRunnable = Runnable {
-        val current = TelecomCallBridge.snapshot.value ?: return@Runnable
-        if (current.status == TelecomCallStatus.RINGING &&
-            !TelecomCallBridge.isCallUiInForeground() &&
-            (LockscreenDialerHelper.isDeviceLockedOrScreenOff(this) ||
-                TelecomCallBridge.isFullscreenCallerIdPreferred())
+    private fun runWakeAndLaunchRetry(forceFullScreenAlert: Boolean) {
+        val current = TelecomCallBridge.snapshot.value ?: return
+        if (current.status != TelecomCallStatus.RINGING) return
+        val lockedOrOff = LockscreenDialerHelper.isDeviceLockedOrScreenOff(this)
+        val screenOff = LockscreenDialerHelper.isScreenOff(this)
+        if ((!TelecomCallBridge.isCallUiInForeground() || screenOff) &&
+            (lockedOrOff || TelecomCallBridge.isFullscreenCallerIdPreferred())
         ) {
-            if (LockscreenDialerHelper.isDeviceLockedOrScreenOff(this)) {
-                wakeScreenBrieflyForIncomingTelecomCall()
+            if (lockedOrOff) {
+                wakeScreenForIncomingTelecomCall()
             }
-            CallNotificationHelper.postOrUpdateForSnapshot(this, current)
-            launchCallSessionActivityNow()
+            val openPending = CallNotificationHelper.postOrUpdateForSnapshot(
+                this,
+                current,
+                forceFullScreenAlert = forceFullScreenAlert
+            )
+            launchCallSessionActivityNow(openPending)
         }
+    }
+
+    private val postWakeLaunchRetryRunnable = Runnable {
+        runWakeAndLaunchRetry(forceFullScreenAlert = false)
+    }
+
+    private val secondaryWakeLaunchRetryRunnable = Runnable {
+        runWakeAndLaunchRetry(forceFullScreenAlert = true)
     }
 
     override fun onCreate() {
@@ -57,12 +67,13 @@ class DialerInCallService : InCallService() {
         }
         TelecomCallBridge.registerSnapshotUpdateCallback { snap ->
             mainHandler.post {
-                CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
                 if (snap == null || snap.status != TelecomCallStatus.RINGING) {
-                    mainHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+                    clearWakeRetries()
                     releaseIncomingScreenWakeLock()
+                    CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
+                } else {
+                    maybeLaunchCallSessionForSnapshot(snap, fromCallAdded = false)
                 }
-                maybeLaunchCallSessionForSnapshot(snap, fromCallAdded = false)
             }
         }
         serviceScope.launch {
@@ -85,7 +96,7 @@ class DialerInCallService : InCallService() {
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+        clearWakeRetries()
         TelecomCallBridge.registerSnapshotUpdateCallback(null)
         TelecomCallBridge.registerProximityRefreshCallback(null)
         serviceScope.cancel()
@@ -101,7 +112,6 @@ class DialerInCallService : InCallService() {
         TelecomCallBridge.onCallAdded(call)
         refreshProximityWakeLock()
         val snap = TelecomCallBridge.snapshot.value
-        CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
         maybeLaunchCallSessionForSnapshot(snap, fromCallAdded = true)
     }
 
@@ -114,6 +124,8 @@ class DialerInCallService : InCallService() {
             snap.status == TelecomCallStatus.DISCONNECTED
         ) {
             lastLaunchedCallKey = null
+            clearWakeRetries()
+            CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
             return
         }
 
@@ -124,42 +136,66 @@ class DialerInCallService : InCallService() {
             }
             else -> false
         }
-        if (!shouldEvaluate) return
+        if (!shouldEvaluate) {
+            CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
+            return
+        }
 
         val isLockedOrOff = LockscreenDialerHelper.isDeviceLockedOrScreenOff(this)
         val notifBlocked = !LockscreenDialerHelper.hasPostNotificationsPermission(this)
+        val channelDegraded = !CallNotificationHelper.isIncomingChannelHealthy(this)
         val fsiDisallowed = !LockscreenDialerHelper.canUseFullScreenIntentCompat(this)
         val wantsFullscreen = TelecomCallBridge.isFullscreenCallerIdPreferred()
 
         val shouldOpenCallSessionNow = when (snap.status) {
             TelecomCallStatus.DIALING -> true
             TelecomCallStatus.RINGING ->
-                isLockedOrOff || notifBlocked || fsiDisallowed || wantsFullscreen
+                isLockedOrOff || notifBlocked || channelDegraded || fsiDisallowed || wantsFullscreen
             else -> false
         }
 
+        // Wake display FIRST so XOS 13 / Android 13 display controller is already powering on
+        // before SystemUI evaluates fullScreenIntent or CallSessionActivity window flags.
         if (snap.status == TelecomCallStatus.RINGING && isLockedOrOff) {
-            wakeScreenBrieflyForIncomingTelecomCall()
+            wakeScreenForIncomingTelecomCall()
         }
+
+        val openPending = CallNotificationHelper.postOrUpdateForSnapshot(
+            this,
+            snap,
+            forceFullScreenAlert = snap.status == TelecomCallStatus.RINGING && shouldOpenCallSessionNow
+        )
+
         if (shouldOpenCallSessionNow) {
             lastLaunchedCallKey = stateKey
-            launchCallSessionActivityNow()
+            launchCallSessionActivityNow(openPending)
             if (snap.status == TelecomCallStatus.RINGING) {
-                mainHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+                clearWakeRetries()
                 mainHandler.postDelayed(postWakeLaunchRetryRunnable, WAKE_LAUNCH_RETRY_DELAY_MS)
+                mainHandler.postDelayed(secondaryWakeLaunchRetryRunnable, WAKE_LAUNCH_SECONDARY_RETRY_MS)
             }
         }
     }
 
-    private fun launchCallSessionActivityNow() {
-        runCatching {
+    private fun launchCallSessionActivityNow(openPending: PendingIntent? = null) {
+        val started = runCatching {
             startActivity(
                 CallNotificationHelper.buildCallSessionIntent(
                     this,
                     CallNotificationHelper.ACTION_OPEN_TELECOM_CALL
                 )
             )
+            true
+        }.getOrDefault(false)
+
+        if (!started && openPending != null) {
+            runCatching { openPending.send() }
         }
+    }
+
+    private fun clearWakeRetries() {
+        mainHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+        mainHandler.removeCallbacks(secondaryWakeLaunchRetryRunnable)
     }
 
     override fun onCallRemoved(call: Call) {
@@ -168,7 +204,7 @@ class DialerInCallService : InCallService() {
         val snap = TelecomCallBridge.snapshot.value
         if (snap == null) {
             lastLaunchedCallKey = null
-            mainHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+            clearWakeRetries()
             CallNotificationHelper.cancel(this)
             releaseIncomingScreenWakeLock()
             releaseProximityWakeLock()
@@ -179,7 +215,7 @@ class DialerInCallService : InCallService() {
     }
 
     @Suppress("DEPRECATION")
-    private fun wakeScreenBrieflyForIncomingTelecomCall() {
+    private fun wakeScreenForIncomingTelecomCall() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         runCatching {
             val wl = incomingScreenWakeLock ?: runCatching {
@@ -190,14 +226,21 @@ class DialerInCallService : InCallService() {
                     "com.sufer.callservice:TelecomIncomingWake"
                 )
             }.getOrElse {
-                pm.newWakeLock(
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                        PowerManager.ON_AFTER_RELEASE,
-                    "com.sufer.callservice:TelecomIncomingWake"
-                )
+                runCatching {
+                    pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                            PowerManager.ON_AFTER_RELEASE,
+                        "com.sufer.callservice:TelecomIncomingWake"
+                    )
+                }.getOrElse {
+                    pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "com.sufer.callservice:TelecomIncomingWake"
+                    )
+                }
             }.apply { setReferenceCounted(false) }.also { incomingScreenWakeLock = it }
-            wl.acquire(6_500L)
+            wl.acquire(INCOMING_WAKE_TIMEOUT_MS)
         }
     }
 
@@ -290,6 +333,8 @@ class DialerInCallService : InCallService() {
     }
 
     companion object {
-        private const val WAKE_LAUNCH_RETRY_DELAY_MS = 240L
+        private const val INCOMING_WAKE_TIMEOUT_MS = 35_000L
+        private const val WAKE_LAUNCH_RETRY_DELAY_MS = 220L
+        private const val WAKE_LAUNCH_SECONDARY_RETRY_MS = 900L
     }
 }

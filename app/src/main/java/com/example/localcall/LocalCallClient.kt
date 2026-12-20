@@ -14,13 +14,18 @@ import android.os.Messenger
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
+import com.example.audio.NoiseSuppressionLevel
+import com.example.data.preferences.VoiceExtrasPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.ArrayDeque
@@ -45,6 +50,12 @@ class LocalCallClient(private val context: Context) {
     private val _remoteVideoFrame = MutableStateFlow<ImageBitmap?>(null)
     val remoteVideoFrame: StateFlow<ImageBitmap?> = _remoteVideoFrame.asStateFlow()
 
+    private val _remoteTranslations = MutableSharedFlow<RemoteTranslationPacket>(extraBufferCapacity = 24)
+    val remoteTranslations: SharedFlow<RemoteTranslationPacket> = _remoteTranslations.asSharedFlow()
+
+    private val _registeredPeers = MutableStateFlow<List<LocalPeerDevice>>(emptyList())
+    val registeredPeers: StateFlow<List<LocalPeerDevice>> = _registeredPeers.asStateFlow()
+
     var onLocalStatusMessage: ((String) -> Unit)? = null
 
     @Volatile
@@ -55,6 +66,12 @@ class LocalCallClient(private val context: Context) {
     private var lastFlashForCalls: Boolean = true
     @Volatile
     private var lastFullscreenCallerId: Boolean = true
+    @Volatile
+    private var lastNoiseEnabled: Boolean = true
+    @Volatile
+    private var lastNoiseLevelName: String = NoiseSuppressionLevel.STRONG.name
+    @Volatile
+    private var lastVoicePresetName: String = VoiceExtrasPreset.NATURAL.name
     @Volatile
     private var decodingFrame: Boolean = false
 
@@ -99,6 +116,14 @@ class LocalCallClient(private val context: Context) {
                         }
                     }
                 }
+                LocalCallIpc.EVENT_REMOTE_TRANSLATION -> {
+                    LocalCallIpc.decodeTranslation(data)?.let { packet ->
+                        _remoteTranslations.tryEmit(packet)
+                    }
+                }
+                LocalCallIpc.EVENT_REGISTERED_PEERS -> {
+                    _registeredPeers.value = LocalCallIpc.decodePeerList(data)
+                }
             }
         }
     }
@@ -114,6 +139,9 @@ class LocalCallClient(private val context: Context) {
                 Bundle().apply {
                     putBoolean(LocalCallIpc.KEY_FLASH_FOR_CALLS, lastFlashForCalls)
                     putBoolean(LocalCallIpc.KEY_FULLSCREEN_CALLER_ID, lastFullscreenCallerId)
+                    putBoolean(LocalCallIpc.KEY_AI_NOISE_ENABLED, lastNoiseEnabled)
+                    putString(LocalCallIpc.KEY_AI_NOISE_LEVEL, lastNoiseLevelName)
+                    putString(LocalCallIpc.KEY_AI_VOICE_PRESET, lastVoicePresetName)
                 },
                 withReplyTo = true
             )
@@ -174,6 +202,24 @@ class LocalCallClient(private val context: Context) {
         )
     }
 
+    fun updateNoiseConfig(
+        enabled: Boolean,
+        level: NoiseSuppressionLevel,
+        preset: VoiceExtrasPreset
+    ) {
+        lastNoiseEnabled = enabled
+        lastNoiseLevelName = level.name
+        lastVoicePresetName = preset.name
+        sendCommand(
+            LocalCallIpc.MSG_UPDATE_PREFS,
+            Bundle().apply {
+                putBoolean(LocalCallIpc.KEY_AI_NOISE_ENABLED, enabled)
+                putString(LocalCallIpc.KEY_AI_NOISE_LEVEL, level.name)
+                putString(LocalCallIpc.KEY_AI_VOICE_PRESET, preset.name)
+            }
+        )
+    }
+
     fun startAutomaticLocalCall(
         contactName: String,
         phoneNumber: String,
@@ -189,6 +235,36 @@ class LocalCallClient(private val context: Context) {
                 putBoolean(LocalCallIpc.KEY_IS_VIDEO, isVideo)
             }
         )
+    }
+
+    fun setSelfPhoneNumber(phoneNumber: String) {
+        if (phoneNumber.isBlank()) return
+        sendCommand(
+            LocalCallIpc.MSG_SET_SELF_PHONE_NUMBER,
+            Bundle().apply { putString(LocalCallIpc.KEY_PHONE_NUMBER, phoneNumber) }
+        )
+    }
+
+    fun bindContactDevice(
+        phoneNumber: String,
+        contactName: String,
+        bluetoothAddress: String,
+        deviceName: String
+    ) {
+        sendCommand(
+            LocalCallIpc.MSG_BIND_CONTACT_DEVICE,
+            Bundle().apply {
+                putString(LocalCallIpc.KEY_PHONE_NUMBER, phoneNumber)
+                putString(LocalCallIpc.KEY_CONTACT_NAME, contactName)
+                putString(LocalCallIpc.KEY_BT_ADDRESS, bluetoothAddress)
+                putString(LocalCallIpc.KEY_DEVICE_NAME, deviceName)
+            }
+        )
+    }
+
+    fun refreshRegisteredPeers() {
+        startPassiveListeners(keepBackgroundAlive = true)
+        sendCommand(LocalCallIpc.MSG_REFRESH_PEERS)
     }
 
     fun startBluetoothCallToDevice(
@@ -253,6 +329,10 @@ class LocalCallClient(private val context: Context) {
             msg.data = Bundle().apply { putByteArray(LocalCallIpc.KEY_VIDEO_FRAME, jpegBytes) }
             messenger.send(msg)
         }
+    }
+
+    fun sendTranslationPacket(packet: RemoteTranslationPacket) {
+        sendCommand(LocalCallIpc.MSG_SEND_TRANSLATION, LocalCallIpc.encodeTranslation(packet))
     }
 
     fun setMicYieldedForTranslator(yielded: Boolean) {

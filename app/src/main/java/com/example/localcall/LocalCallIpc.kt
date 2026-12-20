@@ -15,6 +15,9 @@ internal object LocalCallIpc {
     const val PREF_BG_ENABLED = "bg_listener_enabled"
     const val PREF_FLASH_ENABLED = "flash_for_calls"
     const val PREF_FULLSCREEN_CALLER_ID = "fullscreen_caller_id"
+    const val PREF_AI_NOISE_ENABLED = "ai_noise_enabled"
+    const val PREF_AI_NOISE_LEVEL = "ai_noise_level"
+    const val PREF_AI_VOICE_PRESET = "ai_voice_preset"
     const val PEERS_PREFS_NAME = "sufer_local_call_peers"
 
     // Client -> Service (:localcall)
@@ -35,12 +38,18 @@ internal object LocalCallIpc {
     const val MSG_SWITCH_CAMERA = 15
     const val MSG_SEND_VIDEO_FRAME = 16
     const val MSG_SET_MIC_YIELD = 17
+    const val MSG_SEND_TRANSLATION = 18
+    const val MSG_SET_SELF_PHONE_NUMBER = 19
+    const val MSG_BIND_CONTACT_DEVICE = 20
+    const val MSG_REFRESH_PEERS = 21
 
     // Service (:localcall) -> Client
     const val EVENT_SESSION_STATE = 101
     const val EVENT_SETUP_PROMPT = 102
     const val EVENT_STATUS_MESSAGE = 103
     const val EVENT_REMOTE_VIDEO_FRAME = 104
+    const val EVENT_REMOTE_TRANSLATION = 105
+    const val EVENT_REGISTERED_PEERS = 106
 
     const val KEY_HAS_VALUE = "has_value"
     const val KEY_CALL_ID = "call_id"
@@ -61,10 +70,14 @@ internal object LocalCallIpc {
     const val KEY_MIC_YIELDED = "mic_yielded"
     const val KEY_STATUS_DETAIL = "status_detail"
     const val KEY_BT_ADDRESS = "bt_address"
+    const val KEY_DEVICE_NAME = "device_name"
     const val KEY_REASON = "reason"
     const val KEY_MESSAGE = "message"
     const val KEY_FLASH_FOR_CALLS = "flash_for_calls"
     const val KEY_FULLSCREEN_CALLER_ID = "fullscreen_caller_id"
+    const val KEY_AI_NOISE_ENABLED = "ai_noise_enabled"
+    const val KEY_AI_NOISE_LEVEL = "ai_noise_level"
+    const val KEY_AI_VOICE_PRESET = "ai_voice_preset"
 
     const val KEY_WIFI_CONNECTED = "wifi_connected"
     const val KEY_BT_ENABLED = "bt_enabled"
@@ -73,6 +86,25 @@ internal object LocalCallIpc {
     const val KEY_PEER_IDS = "peer_ids"
     const val KEY_PEER_NAMES = "peer_names"
     const val KEY_PEER_ADDRESSES = "peer_addresses"
+
+    const val KEY_SELF_PHONE_NUMBER = "self_phone_number"
+    const val KEY_REQUIRES_NUMBER_SETUP = "requires_number_setup"
+    const val KEY_WIFI_PEER_IDS = "wifi_peer_ids"
+    const val KEY_WIFI_PEER_NAMES = "wifi_peer_names"
+    const val KEY_WIFI_PEER_PHONE_HASHES = "wifi_peer_phone_hashes"
+    const val KEY_WIFI_PEER_HOSTS = "wifi_peer_hosts"
+    const val KEY_WIFI_PEER_PORTS = "wifi_peer_ports"
+
+    const val KEY_PEER_LIST_TRANSPORTS = "peer_list_transports"
+    const val KEY_PEER_LIST_BT_ADDRESSES = "peer_list_bt_addresses"
+
+    const val KEY_TX_SENDER_ID = "tx_sender_id"
+    const val KEY_TX_SOURCE_LANG = "tx_source_lang"
+    const val KEY_TX_TARGET_LANG = "tx_target_lang"
+    const val KEY_TX_ORIGINAL_TEXT = "tx_original_text"
+    const val KEY_TX_TRANSLATED_TEXT = "tx_translated_text"
+    const val KEY_TX_IS_PARTIAL = "tx_is_partial"
+    const val KEY_TX_TIMESTAMP_MS = "tx_timestamp_ms"
 
     fun encodeSession(session: LocalCallSessionState?): Bundle = Bundle().apply {
         if (session == null) {
@@ -144,6 +176,13 @@ internal object LocalCallIpc {
             KEY_PEER_ADDRESSES,
             ArrayList(prompt.pairedDevices.map { it.bluetoothAddress.orEmpty() })
         )
+        putString(KEY_SELF_PHONE_NUMBER, prompt.selfPhoneNumber)
+        putBoolean(KEY_REQUIRES_NUMBER_SETUP, prompt.requiresNumberSetup)
+        putStringArrayList(KEY_WIFI_PEER_IDS, ArrayList(prompt.nearbyWifiDevices.map { it.peerId }))
+        putStringArrayList(KEY_WIFI_PEER_NAMES, ArrayList(prompt.nearbyWifiDevices.map { it.displayName }))
+        putStringArrayList(KEY_WIFI_PEER_PHONE_HASHES, ArrayList(prompt.nearbyWifiDevices.map { it.phoneHash }))
+        putStringArrayList(KEY_WIFI_PEER_HOSTS, ArrayList(prompt.nearbyWifiDevices.map { it.hostAddress.orEmpty() }))
+        putIntegerArrayList(KEY_WIFI_PEER_PORTS, ArrayList(prompt.nearbyWifiDevices.map { it.port }))
     }
 
     fun decodePrompt(bundle: Bundle): LocalCallSetupPrompt? {
@@ -159,6 +198,21 @@ internal object LocalCallIpc {
                 bluetoothAddress = addrs.getOrNull(i)?.takeIf { it.isNotBlank() }
             )
         }
+        val wifiIds = bundle.getStringArrayList(KEY_WIFI_PEER_IDS).orEmpty()
+        val wifiNames = bundle.getStringArrayList(KEY_WIFI_PEER_NAMES).orEmpty()
+        val wifiPhoneHashes = bundle.getStringArrayList(KEY_WIFI_PEER_PHONE_HASHES).orEmpty()
+        val wifiHosts = bundle.getStringArrayList(KEY_WIFI_PEER_HOSTS).orEmpty()
+        val wifiPorts = bundle.getIntegerArrayList(KEY_WIFI_PEER_PORTS).orEmpty()
+        val wifiPeers = wifiIds.indices.map { i ->
+            LocalPeerDevice(
+                peerId = wifiIds[i],
+                displayName = wifiNames.getOrElse(i) { "Wi-Fi Phone" },
+                transport = LocalCallTransport.WIFI_LAN,
+                hostAddress = wifiHosts.getOrNull(i)?.takeIf { it.isNotBlank() },
+                port = wifiPorts.getOrElse(i) { 0 },
+                phoneHash = wifiPhoneHashes.getOrElse(i) { "" }
+            )
+        }
         return LocalCallSetupPrompt(
             contactName = bundle.getString(KEY_CONTACT_NAME).orEmpty(),
             phoneNumber = bundle.getString(KEY_PHONE_NUMBER).orEmpty(),
@@ -167,7 +221,79 @@ internal object LocalCallIpc {
             bluetoothPermissionGranted = bundle.getBoolean(KEY_BT_PERM_GRANTED, false),
             micPermissionGranted = bundle.getBoolean(KEY_MIC_PERM_GRANTED, false),
             message = bundle.getString(KEY_MESSAGE).orEmpty(),
-            pairedDevices = peers
+            pairedDevices = peers,
+            selfPhoneNumber = bundle.getString(KEY_SELF_PHONE_NUMBER).orEmpty(),
+            requiresNumberSetup = bundle.getBoolean(KEY_REQUIRES_NUMBER_SETUP, false),
+            nearbyWifiDevices = wifiPeers
+        )
+    }
+
+    fun encodePeerList(peers: List<LocalPeerDevice>): Bundle = Bundle().apply {
+        putStringArrayList(KEY_WIFI_PEER_IDS, ArrayList(peers.map { it.peerId }))
+        putStringArrayList(KEY_WIFI_PEER_NAMES, ArrayList(peers.map { it.displayName }))
+        putStringArrayList(KEY_PEER_LIST_TRANSPORTS, ArrayList(peers.map { it.transport.name }))
+        putStringArrayList(KEY_WIFI_PEER_HOSTS, ArrayList(peers.map { it.hostAddress.orEmpty() }))
+        putIntegerArrayList(KEY_WIFI_PEER_PORTS, ArrayList(peers.map { it.port }))
+        putStringArrayList(KEY_PEER_LIST_BT_ADDRESSES, ArrayList(peers.map { it.bluetoothAddress.orEmpty() }))
+        putStringArrayList(KEY_WIFI_PEER_PHONE_HASHES, ArrayList(peers.map { it.phoneHash }))
+    }
+
+    fun decodePeerList(bundle: Bundle): List<LocalPeerDevice> {
+        val ids = bundle.getStringArrayList(KEY_WIFI_PEER_IDS).orEmpty()
+        val names = bundle.getStringArrayList(KEY_WIFI_PEER_NAMES).orEmpty()
+        val transports = bundle.getStringArrayList(KEY_PEER_LIST_TRANSPORTS).orEmpty()
+        val hosts = bundle.getStringArrayList(KEY_WIFI_PEER_HOSTS).orEmpty()
+        val ports = bundle.getIntegerArrayList(KEY_WIFI_PEER_PORTS).orEmpty()
+        val btAddrs = bundle.getStringArrayList(KEY_PEER_LIST_BT_ADDRESSES).orEmpty()
+        val hashes = bundle.getStringArrayList(KEY_WIFI_PEER_PHONE_HASHES).orEmpty()
+        return ids.indices.map { i ->
+            val t = runCatching {
+                LocalCallTransport.valueOf(transports.getOrElse(i) { LocalCallTransport.WIFI_LAN.name })
+            }.getOrDefault(LocalCallTransport.WIFI_LAN)
+            LocalPeerDevice(
+                peerId = ids[i],
+                displayName = names.getOrElse(i) { "Nearby Device" },
+                transport = t,
+                hostAddress = hosts.getOrNull(i)?.takeIf { it.isNotBlank() },
+                port = ports.getOrElse(i) { 0 },
+                bluetoothAddress = btAddrs.getOrNull(i)?.takeIf { it.isNotBlank() },
+                phoneHash = hashes.getOrElse(i) { "" }
+            )
+        }
+    }
+
+    fun encodeTranslation(packet: RemoteTranslationPacket): Bundle = Bundle().apply {
+        putString(KEY_TX_SENDER_ID, packet.senderId)
+        putString(KEY_TX_SOURCE_LANG, packet.sourceLang)
+        putString(KEY_TX_TARGET_LANG, packet.targetLang)
+        putString(KEY_TX_ORIGINAL_TEXT, packet.originalText)
+        putString(KEY_TX_TRANSLATED_TEXT, packet.translatedText)
+        putBoolean(KEY_TX_IS_PARTIAL, packet.isPartial)
+        putLong(KEY_TX_TIMESTAMP_MS, packet.timestampMs)
+    }
+
+    fun decodeTranslation(bundle: Bundle): RemoteTranslationPacket? {
+        val translated = bundle.getString(KEY_TX_TRANSLATED_TEXT).orEmpty().trim()
+        val original = bundle.getString(KEY_TX_ORIGINAL_TEXT).orEmpty().trim()
+        if (translated.isEmpty() && original.isEmpty()) return null
+        return RemoteTranslationPacket(
+            senderId = bundle.getString(KEY_TX_SENDER_ID).orEmpty(),
+            sourceLang = bundle.getString(KEY_TX_SOURCE_LANG).orEmpty(),
+            targetLang = bundle.getString(KEY_TX_TARGET_LANG).orEmpty(),
+            originalText = original,
+            translatedText = translated,
+            isPartial = bundle.getBoolean(KEY_TX_IS_PARTIAL, false),
+            timestampMs = bundle.getLong(KEY_TX_TIMESTAMP_MS, System.currentTimeMillis())
         )
     }
 }
+
+data class RemoteTranslationPacket(
+    val senderId: String = "",
+    val sourceLang: String,
+    val targetLang: String,
+    val originalText: String,
+    val translatedText: String,
+    val isPartial: Boolean = false,
+    val timestampMs: Long = System.currentTimeMillis()
+)

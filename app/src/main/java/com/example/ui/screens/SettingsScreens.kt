@@ -99,7 +99,7 @@ fun SettingsScreen(
                 .testTag("settings_list"),
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            item {
+            item(key = "set_flash", contentType = "toggle") {
                 SettingsToggleRow(
                     title = "Flash for Calls",
                     subtitle = "Remind you through the light when the screen is off.",
@@ -108,7 +108,7 @@ fun SettingsScreen(
                     onCheckedChange = { onToggleSetting("flash_for_calls", it) }
                 )
             }
-            item {
+            item(key = "set_autorecord", contentType = "toggle") {
                 SettingsToggleRow(
                     title = "Auto-record Calls",
                     subtitle = null,
@@ -117,7 +117,7 @@ fun SettingsScreen(
                     onCheckedChange = { onToggleSetting("auto_record_calls", it) }
                 )
             }
-            item {
+            item(key = "set_whatsapp", contentType = "toggle") {
                 SettingsToggleRow(
                     title = "WhatsApp Enhancement",
                     subtitle = "When it is turned on, a WhatsApp icon will be shown on the dial pad.",
@@ -127,7 +127,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "div_1", contentType = "divider") {
                 HorizontalDivider(
                     color = DialerDivider,
                     thickness = 0.7.dp,
@@ -135,7 +135,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "nav_ai", contentType = "nav") {
                 SettingsNavigationRow(
                     title = stringResource(R.string.ai_features_title),
                     subtitle = stringResource(R.string.ai_features_subtitle),
@@ -144,7 +144,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "div_2", contentType = "divider") {
                 HorizontalDivider(
                     color = DialerDivider,
                     thickness = 0.7.dp,
@@ -152,35 +152,35 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "nav_blocked", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Blocked",
                     testTag = "nav_settings_blocked",
                     onClick = onNavigateBlocked
                 )
             }
-            item {
+            item(key = "nav_unknown", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Unknown Numbers Identification",
                     testTag = "nav_settings_unknown_id",
                     onClick = onNavigateUnknownId
                 )
             }
-            item {
+            item(key = "nav_sim", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "SIM & Network Settings",
                     testTag = "nav_settings_sim_network",
                     onClick = onNavigateSimNetwork
                 )
             }
-            item {
+            item(key = "nav_sounds", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Sounds & Vibration",
                     testTag = "nav_settings_sounds",
                     onClick = onNavigateSounds
                 )
             }
-            item {
+            item(key = "nav_customize", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Dialer Customize",
                     subtitle = "Contact Poster, colors, photo & blur",
@@ -189,7 +189,7 @@ fun SettingsScreen(
                     onClick = onNavigateDialerCustomize
                 )
             }
-            item {
+            item(key = "nav_caller_id", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Caller ID Display",
                     testTag = "nav_settings_caller_id",
@@ -197,7 +197,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "div_3", contentType = "divider") {
                 HorizontalDivider(
                     color = DialerDivider,
                     thickness = 0.7.dp,
@@ -205,14 +205,14 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "nav_advanced", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Advanced Settings",
                     testTag = "nav_settings_advanced",
                     onClick = onNavigateAdvanced
                 )
             }
-            item {
+            item(key = "nav_carrier", contentType = "nav") {
                 SettingsNavigationRow(
                     title = "Carrier Features",
                     testTag = "nav_settings_carrier",
@@ -220,7 +220,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "div_4", contentType = "divider") {
                 HorizontalDivider(
                     color = DialerDivider,
                     thickness = 0.7.dp,
@@ -228,7 +228,7 @@ fun SettingsScreen(
                 )
             }
 
-            item {
+            item(key = "nav_about", contentType = "nav") {
                 SettingsNavigationRow(
                     title = stringResource(R.string.about_title),
                     testTag = "nav_settings_about",
@@ -337,10 +337,18 @@ fun SimNetworkSettingsScreen(
     settings: DialerSettingsState,
     onBack: () -> Unit,
     onSelectDefaultSim: (Int) -> Unit,
-    onToggleSetting: (String, Boolean) -> Unit
+    onToggleSetting: (String, Boolean) -> Unit,
+    onSaveSelfPhoneNumber: ((String) -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val simSlots = remember { com.example.telecom.TelecomCallBridge.getSimLabels(context) }
+    val initialSelfPhone = remember(settings.myPhoneNumber) {
+        settings.myPhoneNumber.ifBlank {
+            com.example.localcall.LocalPeerIdentity.getSelfPhoneNumber(context)
+        }
+    }
+    var selfNumberInput by remember(initialSelfPhone) { mutableStateOf(initialSelfPhone) }
+    val isSelfNumberValid = com.example.localcall.LocalPeerIdentity.hashPhoneDigits(selfNumberInput).isNotEmpty()
 
     Scaffold(
         containerColor = Color.White,
@@ -357,7 +365,7 @@ fun SimNetworkSettingsScreen(
                 .padding(innerPadding)
                 .navigationBarsPadding()
         ) {
-            item {
+            item(key = "sim_header") {
                 Text(
                     text = "Default Calling SIM",
                     fontSize = 13.sp,
@@ -365,7 +373,7 @@ fun SimNetworkSettingsScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                 )
             }
-            items(simSlots) { (slot, label) ->
+            items(simSlots, key = { it.first }, contentType = { "sim_slot" }) { (slot, label) ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -381,16 +389,62 @@ fun SimNetworkSettingsScreen(
                     )
                 }
             }
-            item {
+            item(key = "sim_div") {
                 HorizontalDivider(color = DialerDivider, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             }
-            item {
+            item(key = "sim_volte") {
                 SettingsToggleRow(
                     title = "HD Voice (VoLTE)",
                     subtitle = "Enable high-definition wideband audio badge during calls.",
                     checked = settings.volteHdVoiceEnabled,
                     onCheckedChange = { onToggleSetting("volte_hd_voice", it) }
                 )
+            }
+            item(key = "sim_local_id_div") {
+                HorizontalDivider(color = DialerDivider, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+            item(key = "sim_local_call_number") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Local Call Phone Number",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = DialerTextPrimary
+                    )
+                    Text(
+                        text = "Your phone number is used to identify this device for private Wi-Fi Local Calls and show your device name to contacts.",
+                        fontSize = 12.5.sp,
+                        color = DialerTextSecondary
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = selfNumberInput,
+                        onValueChange = { selfNumberInput = it.take(24) },
+                        label = { Text("My Phone Number") },
+                        placeholder = { Text("e.g. +91 9876543210") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sim_settings_self_number_input")
+                    )
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            if (isSelfNumberValid) {
+                                com.example.localcall.LocalPeerIdentity.saveSelfPhoneNumber(context, selfNumberInput.trim())
+                                onSaveSelfPhoneNumber?.invoke(selfNumberInput.trim())
+                            }
+                        },
+                        enabled = isSelfNumberValid,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = DialerGreen),
+                        modifier = Modifier.testTag("sim_settings_save_number_btn")
+                    ) {
+                        Text("Save Number for Local Calls")
+                    }
+                }
             }
         }
     }

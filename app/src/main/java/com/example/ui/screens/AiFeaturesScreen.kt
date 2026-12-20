@@ -352,7 +352,7 @@ fun AiFeaturesScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Open Smart Noise Lab & Ambient AI Profiler",
+                                text = "Open Noise Lab & Offline Neural AI Profiler",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = DialerTextPrimary,

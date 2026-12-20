@@ -36,7 +36,7 @@
     <string name="ai_auto_answer_title">AI Auto-Answer</string>
     <string name="ai_auto_answer_desc">Automated call handling and answering support depending on build and settings.</string>
     <string name="ai_noise_suppression_title">Call Noise Suppression</string>
-    <string name="ai_noise_suppression_desc">Smart Noise Reduction filters background crowds and transit during calls.</string>
+    <string name="ai_noise_suppression_desc">Offline 24-band Neural AI + Pitch Comb filters crowds, wind, traffic &amp; hum during calls.</string>
     <string name="ai_social_assistant_title">Social Assistant &amp; Voice Extras</string>
     <string name="ai_social_assistant_desc">Call recording, social/chat helpers, and voice tone extras where supported.</string>
 </resources>

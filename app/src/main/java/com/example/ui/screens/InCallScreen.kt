@@ -77,6 +77,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.Voicemail
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -85,6 +86,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -204,7 +206,8 @@ fun InCallScreen(
     onStartVoiceCapture: (TranslatorSpeaker) -> Unit,
     onStopVoiceCapture: () -> Unit,
     onToggleNoiseReduction: (Boolean) -> Unit,
-    onOpenContactsDuringCall: () -> Unit
+    onOpenContactsDuringCall: () -> Unit,
+    onUpdateSyncIdentity: (String, String) -> Unit = { _, _ -> }
 ) {
     BackHandler {
         if (callState.isTranslatorScreenOpen) {
@@ -262,7 +265,9 @@ fun InCallScreen(
                         onSelectSpeakerMode = onSelectSpeakerMode,
                         onTranslateUtterance = onTranslateUtterance,
                         onStartVoiceCapture = onStartVoiceCapture,
-                        onStopVoiceCapture = onStopVoiceCapture
+                        onStopVoiceCapture = onStopVoiceCapture,
+                        onUpdateSyncIdentity = onUpdateSyncIdentity,
+                        isLocalCall = callState.isLocalCall
                     )
                 } else {
                     StandardInCallContent(
@@ -290,6 +295,52 @@ fun InCallScreen(
                         onToggleNoiseReduction = onToggleNoiseReduction,
                         onOpenContactsDuringCall = onOpenContactsDuringCall
                     )
+                }
+            }
+
+            // Floating live caption when the other phone sends a translation and translator panel is closed
+            val remoteCaption = translatorState.remoteLiveCaption
+            if (!callState.isTranslatorScreenOpen && !remoteCaption.isNullOrBlank()) {
+                Surface(
+                    color = Color(0xE6101B20),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, DialerGreen.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .clickable(onClick = onOpenTranslator)
+                        .testTag("remote_live_caption_banner")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(
+                            text = "LIVE TRANSLATION · ${callState.contactName}",
+                            color = DialerGreen,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = remoteCaption,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        translatorState.remoteLiveCaptionOriginal?.let { orig ->
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = orig,
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1709,11 +1760,14 @@ private fun RealTimeCallTranslatorContent(
     onSelectSpeakerMode: (TranslatorSpeaker) -> Unit,
     onTranslateUtterance: (String, TranslatorSpeaker) -> Unit,
     onStartVoiceCapture: (TranslatorSpeaker) -> Unit,
-    onStopVoiceCapture: () -> Unit
+    onStopVoiceCapture: () -> Unit,
+    onUpdateSyncIdentity: (String, String) -> Unit = { _, _ -> },
+    isLocalCall: Boolean = false
 ) {
     val context = LocalContext.current
     var inputDraft by remember { mutableStateOf("") }
     var hasRequestedMicAuto by remember { mutableStateOf(false) }
+    var showSyncPairDialog by remember { mutableStateOf(false) }
     val selectedSpeaker = translatorState.activeSpeaker
     val listState = rememberLazyListState()
 
@@ -1820,6 +1874,30 @@ private fun RealTimeCallTranslatorContent(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (translatorState.syncStatusLabel.isNotBlank()) {
+                val isSynced = translatorState.syncStatusLabel.startsWith("Synced")
+                Surface(
+                    color = if (isSynced) DialerGreen.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSynced) DialerGreen.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.28f)
+                    ),
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .minimumInteractiveComponentSize()
+                        .clickable(enabled = !isLocalCall) { showSyncPairDialog = true }
+                        .testTag("translator_sync_status_pill")
+                ) {
+                    Text(
+                        text = if (isSynced) "LIVE SYNC" else "PAIR SYNC",
+                        color = if (isSynced) DialerGreen else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
+            }
             if (showEndCallButton) {
                 Box(
                     modifier = Modifier
@@ -1838,6 +1916,50 @@ private fun RealTimeCallTranslatorContent(
                     )
                 }
             }
+        }
+
+        if (showSyncPairDialog) {
+            var myNumberInput by remember { mutableStateOf(settings.myPhoneNumber) }
+            var pairCodeInput by remember { mutableStateOf(settings.translationPairCode) }
+            AlertDialog(
+                onDismissRequest = { showSyncPairDialog = false },
+                title = { Text("Pair Live Translation") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Both phones sync encrypted translations automatically when SIM numbers are detected. If your carrier hides your number, enter your number or a shared 4-digit call code.",
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = myNumberInput,
+                            onValueChange = { myNumberInput = it },
+                            label = { Text("My phone number (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = pairCodeInput,
+                            onValueChange = { pairCodeInput = it },
+                            label = { Text("Shared call code (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        onUpdateSyncIdentity(myNumberInput, pairCodeInput)
+                        showSyncPairDialog = false
+                    }) {
+                        Text("Save & Sync")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSyncPairDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            )
         }
 
         LazyColumn(
@@ -1869,12 +1991,12 @@ private fun RealTimeCallTranslatorContent(
                             .padding(12.dp)
                     ) {
                         Text(
-                            text = if (isMe) {
-                                "Me (${settings.translatorMyLanguage} → ${settings.translatorOtherLanguage})"
-                            } else {
-                                "Other Person (${settings.translatorOtherLanguage} → ${settings.translatorMyLanguage})"
+                            text = when {
+                                msg.isFromRemotePeer -> "Live from caller → ${settings.translatorMyLanguage}"
+                                isMe -> "Me (${settings.translatorMyLanguage} → ${settings.translatorOtherLanguage})"
+                                else -> "Other Person (${settings.translatorOtherLanguage} → ${settings.translatorMyLanguage})"
                             },
-                            color = Color.White.copy(alpha = 0.65f),
+                            color = if (msg.isFromRemotePeer) DialerGreen else Color.White.copy(alpha = 0.65f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )

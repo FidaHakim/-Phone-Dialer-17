@@ -65,6 +65,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +75,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,9 +108,14 @@ import com.example.ui.theme.DialerTextPrimary
 import com.example.ui.theme.DialerTextSecondary
 import com.example.ui.theme.DialerTextTertiary
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -228,32 +235,89 @@ private val GoogleSearchTextStyle = TextStyle(
     fontSize = 15.sp
 )
 
+/**
+ * Non-recompiling scroll probe supplied by scrollable lists so async avatar I/O pauses
+ * immediately while the user is dragging or flinging at 60/90 fps.
+ */
+internal val LocalListScrollingCheck = compositionLocalOf<() -> Boolean> { { false } }
+
 private data class CachedPhotoEntry(
     val image: ImageBitmap,
     val kb: Int
 )
 
+private class CircularDrawScratch {
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val srcInPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    }
+    val srcRect = Rect()
+    val dstRect = Rect()
+}
+
 internal object ContactPhotoCache {
     @Volatile
     private var cache: LruCache<String, CachedPhotoEntry>? = null
 
-    val ioDispatcher = Executors.newFixedThreadPool(2) { r ->
+    @Volatile
+    private var cachedIsLowEnd: Boolean? = null
+
+    private val missingUris = ConcurrentHashMap.newKeySet<String>()
+
+    private val decodeTempBuffer = ThreadLocal.withInitial { ByteArray(16 * 1024) }
+    private val drawScratch = ThreadLocal.withInitial { CircularDrawScratch() }
+
+    // Single IO decode thread prevents slow eMMC flash from choking on concurrent random reads.
+    val ioDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread(r, "contact-photo-loader").apply {
-            priority = Thread.NORM_PRIORITY - 1
+            priority = Thread.MIN_PRIORITY + 1
             isDaemon = true
         }
     }.asCoroutineDispatcher()
+
+    internal fun classifyLowEndRam(
+        isLowRamFlag: Boolean,
+        totalRamMb: Long,
+        maxHeapMb: Long
+    ): Boolean {
+        if (isLowRamFlag) return true
+        // Use physical device RAM when available; standard 256MB VM heap must not penalize 4GB+ phones.
+        return if (totalRamMb > 0L) {
+            totalRamMb <= 2600L
+        } else {
+            maxHeapMb <= 192L
+        }
+    }
+
+    fun isLowEndRamDevice(context: Context): Boolean {
+        cachedIsLowEnd?.let { return it }
+        return runCatching {
+            val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
+            val totalRamMb = if (am != null) {
+                val info = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(info)
+                info.totalMem / (1024L * 1024L)
+            } else {
+                0L
+            }
+            classifyLowEndRam(
+                isLowRamFlag = am?.isLowRamDevice == true,
+                totalRamMb = totalRamMb,
+                maxHeapMb = maxHeapMb
+            )
+        }.getOrDefault(false).also { cachedIsLowEnd = it }
+    }
 
     private fun ensureCache(context: Context): LruCache<String, CachedPhotoEntry> {
         cache?.let { return it }
         return synchronized(this) {
             cache ?: run {
-                val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
                 val maxHeapMb = (Runtime.getRuntime().maxMemory() / (1024L * 1024L))
                 val maxKb = when {
-                    am?.isLowRamDevice == true || maxHeapMb <= 256L -> 1536
+                    isLowEndRamDevice(context) -> 2560
                     maxHeapMb >= 512L -> 6144
-                    else -> 3072
+                    else -> 4096
                 }
                 object : LruCache<String, CachedPhotoEntry>(maxKb) {
                     override fun sizeOf(key: String, value: CachedPhotoEntry): Int = value.kb
@@ -264,11 +328,12 @@ internal object ContactPhotoCache {
 
     fun trimHalf() {
         val c = cache ?: return
-        c.trimToSize((c.maxSize() / 2).coerceAtLeast(256))
+        c.trimToSize((c.maxSize() / 2).coerceAtLeast(512))
     }
 
     fun trimAll() {
         cache?.evictAll()
+        missingUris.clear()
     }
 
     fun getCached(uri: String?): ImageBitmap? {
@@ -276,14 +341,27 @@ internal object ContactPhotoCache {
         return cache?.get(uri)?.image
     }
 
-    suspend fun prefetchPhotos(context: Context, uris: List<String>, maxSizePx: Int = 96) {
+    fun isKnownMissing(uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return true
+        return missingUris.contains(uri)
+    }
+
+    suspend fun prefetchPhotos(
+        context: Context,
+        uris: List<String>,
+        maxSizePx: Int = 88,
+        shouldPause: () -> Boolean = { false }
+    ) {
         if (uris.isEmpty()) return
         val appContext = context.applicationContext ?: context
+        val effectiveSizePx = if (isLowEndRamDevice(appContext)) minOf(maxSizePx, 64) else maxSizePx
         withContext(ioDispatcher) {
             for (i in uris.indices) {
+                coroutineContext.ensureActive()
+                if (shouldPause()) break
                 val uri = uris[i]
-                if (uri.isNotBlank() && getCached(uri) == null) {
-                    decodeDownsampled(appContext, uri, maxSizePx)
+                if (uri.isNotBlank() && getCached(uri) == null && !missingUris.contains(uri)) {
+                    decodeDownsampled(appContext, uri, effectiveSizePx)
                 }
             }
         }
@@ -293,45 +371,52 @@ internal object ContactPhotoCache {
         val outSize = minOf(src.width, src.height, targetSizePx).coerceAtLeast(1)
         val output = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val scratch = drawScratch.get() ?: CircularDrawScratch()
         val radius = outSize / 2f
-        canvas.drawCircle(radius, radius, radius, paint)
-        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        canvas.drawCircle(radius, radius, radius, scratch.fillPaint)
         val srcSize = minOf(src.width, src.height)
         val left = (src.width - srcSize) / 2
         val top = (src.height - srcSize) / 2
-        val srcRect = Rect(left, top, left + srcSize, top + srcSize)
-        val dstRect = Rect(0, 0, outSize, outSize)
-        canvas.drawBitmap(src, srcRect, dstRect, paint)
+        scratch.srcRect.set(left, top, left + srcSize, top + srcSize)
+        scratch.dstRect.set(0, 0, outSize, outSize)
+        canvas.drawBitmap(src, scratch.srcRect, scratch.dstRect, scratch.srcInPaint)
         return output
     }
 
-    fun decodeDownsampled(context: Context, uriString: String, maxSizePx: Int = 96): ImageBitmap? {
+    fun decodeDownsampled(context: Context, uriString: String, maxSizePx: Int = 88): ImageBitmap? {
+        if (missingUris.contains(uriString)) return null
         val lru = ensureCache(context)
         lru.get(uriString)?.let { return it.image }
-        return runCatching {
+        val effectiveMaxPx = if (isLowEndRamDevice(context)) minOf(maxSizePx, 64) else maxSizePx
+        val decoded = runCatching {
             val uri = Uri.parse(uriString)
-            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val tempStorage = decodeTempBuffer.get()
+            val boundsOpts = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+                inTempStorage = tempStorage
+            }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, boundsOpts)
             }
             var sampleSize = 1
             val w = boundsOpts.outWidth
             val h = boundsOpts.outHeight
-            if (w > maxSizePx || h > maxSizePx) {
-                while ((w / (sampleSize * 2)) >= maxSizePx && (h / (sampleSize * 2)) >= maxSizePx) {
+            if (w <= 0 || h <= 0) return@runCatching null
+            if (w > effectiveMaxPx || h > effectiveMaxPx) {
+                while ((w / (sampleSize * 2)) >= effectiveMaxPx && (h / (sampleSize * 2)) >= effectiveMaxPx) {
                     sampleSize *= 2
                 }
             }
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.RGB_565
+                inTempStorage = tempStorage
                 @Suppress("DEPRECATION")
                 inDither = false
             }
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)?.let { raw ->
-                    val finalBmp = createCircularThumbnail(raw, maxSizePx)
+                    val finalBmp = createCircularThumbnail(raw, effectiveMaxPx)
                     if (finalBmp !== raw) raw.recycle()
                     finalBmp.prepareToDraw()
                     val kb = ((finalBmp.width * finalBmp.height * 4) / 1024).coerceAtLeast(1)
@@ -341,6 +426,10 @@ internal object ContactPhotoCache {
                 }
             }
         }.getOrNull()
+        if (decoded == null && missingUris.size < 512) {
+            missingUris.add(uriString)
+        }
+        return decoded
     }
 }
 
@@ -353,8 +442,18 @@ private fun AsyncContactPhoto(
     fontSizeSp: Int
 ) {
     val context = LocalContext.current
+    val isScrollingCheck = LocalListScrollingCheck.current
     val bitmap by produceState<ImageBitmap?>(initialValue = ContactPhotoCache.getCached(photoUri), photoUri) {
-        if (value == null) {
+        if (value == null && !ContactPhotoCache.isKnownMissing(photoUri)) {
+            if (isScrollingCheck()) {
+                snapshotFlow { isScrollingCheck() }.first { !it }
+            }
+            // Brief settle pause avoids decoding transient rows between quick consecutive swipes
+            val waitMs = if (ContactPhotoCache.isLowEndRamDevice(context)) 40L else 16L
+            delay(waitMs)
+            if (isScrollingCheck()) {
+                snapshotFlow { isScrollingCheck() }.first { !it }
+            }
             value = withContext(ContactPhotoCache.ioDispatcher) {
                 ContactPhotoCache.decodeDownsampled(context, photoUri)
             }
@@ -397,7 +496,7 @@ fun ContactAvatar(
         )
         return
     }
-    val palette = avatarPalettes[abs(colorIndex) % avatarPalettes.size]
+    val palette = avatarPalettes[(colorIndex and Int.MAX_VALUE) % avatarPalettes.size]
     val usePersonGlyph: Boolean
     val initial: String
     if (precomputedInitial != null) {
@@ -417,7 +516,7 @@ fun ContactAvatar(
         contentAlignment = Alignment.Center
     ) {
         when {
-            !photoUri.isNullOrBlank() -> {
+            !photoUri.isNullOrBlank() && !ContactPhotoCache.isKnownMissing(photoUri) -> {
                 AsyncContactPhoto(
                     photoUri = photoUri,
                     name = name,

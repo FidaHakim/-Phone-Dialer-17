@@ -1,9 +1,11 @@
 package com.example.ui
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -50,6 +52,8 @@ import kotlinx.coroutines.delay
 class CallSessionActivity : ComponentActivity() {
 
     private lateinit var viewModel: DialerViewModel
+    @Suppress("DEPRECATION")
+    private var uiWakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -154,7 +158,8 @@ class CallSessionActivity : ComponentActivity() {
                                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                                     }
                                 )
-                            }
+                            },
+                            onUpdateSyncIdentity = viewModel::updateTranslationSyncIdentity
                         )
                     }
 
@@ -238,13 +243,28 @@ class CallSessionActivity : ComponentActivity() {
         applyCallWakeAndLockscreenFlags()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyCallWakeAndLockscreenFlags()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyCallWakeAndLockscreenFlags()
+            enableHighestRefreshRate()
+        }
+    }
+
     override fun onPause() {
         TelecomCallBridge.setCallUiInForeground(false)
+        releaseUiWakeLock()
         super.onPause()
     }
 
     override fun onDestroy() {
         TelecomCallBridge.setCallUiInForeground(false)
+        releaseUiWakeLock()
         super.onDestroy()
     }
 
@@ -279,6 +299,28 @@ class CallSessionActivity : ComponentActivity() {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+        }
+        ensureScreenAwakeIfOff()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ensureScreenAwakeIfOff() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+        if (pm.isInteractive) return
+        runCatching {
+            val wl = uiWakeLock ?: pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "com.sufer.callservice:CallSessionWake"
+            ).apply { setReferenceCounted(false) }.also { uiWakeLock = it }
+            wl.acquire(10_000L)
+        }
+    }
+
+    private fun releaseUiWakeLock() {
+        runCatching {
+            if (uiWakeLock?.isHeld == true) uiWakeLock?.release()
         }
     }
 

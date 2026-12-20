@@ -128,6 +128,9 @@ class LockscreenDialerHelperTest {
         var openedFullScreen = false
         var openedInfinixPerms = false
 
+        var openedOverlay = false
+        var openedAutostart = false
+
         composeRule.setContent {
             AiDialerTheme {
                 CallerIdDisplayScreen(
@@ -138,9 +141,12 @@ class LockscreenDialerHelperTest {
                     onRequestDefaultDialer = {},
                     canUseFullScreenIntent = false,
                     hasNotificationsPermission = true,
+                    canDrawOverlays = false,
                     isTranssionDevice = true,
                     onOpenFullScreenSettings = { openedFullScreen = true },
-                    onOpenLockscreenPermissions = { openedInfinixPerms = true }
+                    onOpenOverlaySettings = { openedOverlay = true },
+                    onOpenLockscreenPermissions = { openedInfinixPerms = true },
+                    onOpenAutostartSettings = { openedAutostart = true }
                 )
             }
         }
@@ -149,8 +155,61 @@ class LockscreenDialerHelperTest {
         composeRule.onNodeWithTag("lockscreen_readiness_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("allow_fullscreen_intent_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("infinix_lockscreen_permissions_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("allow_overlay_wake_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("infinix_autostart_button").performScrollTo().performClick()
 
         assertTrue(openedFullScreen)
         assertTrue(openedInfinixPerms)
+        assertTrue(openedOverlay)
+        assertTrue(openedAutostart)
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun incomingCallNotification_usesHighImportancePublicChannelWithFullScreenIntentAndNotSilent() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+
+        val pending = CallNotificationHelper.postOrUpdateForSnapshot(
+            app,
+            TelecomCallSnapshot(
+                phoneNumber = "+919876543210",
+                callerDisplayName = "Mom",
+                status = TelecomCallStatus.RINGING
+            ),
+            forceFullScreenAlert = true
+        )
+
+        assertNotNull(pending)
+        val channel = nm.getNotificationChannel(CallNotificationHelper.INCOMING_CHANNEL_ID)
+        assertNotNull(channel)
+        assertEquals(android.app.NotificationManager.IMPORTANCE_HIGH, channel.importance)
+        assertEquals(android.app.Notification.VISIBILITY_PUBLIC, channel.lockscreenVisibility)
+        assertTrue(channel.shouldShowLights())
+        assertTrue(CallNotificationHelper.isIncomingChannelHealthy(app))
+
+        val posted = shadowOf(nm).allNotifications.firstOrNull()
+        assertNotNull(posted)
+        assertNotNull(posted!!.fullScreenIntent)
+        assertEquals(android.app.Notification.CATEGORY_CALL, posted.category)
+        assertEquals(android.app.Notification.VISIBILITY_PUBLIC, posted.visibility)
+        assertTrue((posted.flags and android.app.Notification.FLAG_ONLY_ALERT_ONCE) == 0)
+    }
+
+    @Test
+    fun isNotificationChannelHighImportance_detectsDowngradedIncomingChannel() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val lowChannelId = "test_low_incoming_channel"
+        nm.createNotificationChannel(
+            android.app.NotificationChannel(
+                lowChannelId,
+                "Low",
+                android.app.NotificationManager.IMPORTANCE_LOW
+            )
+        )
+        assertFalse(LockscreenDialerHelper.isNotificationChannelHighImportance(app, lowChannelId))
+        assertTrue(LockscreenDialerHelper.isNotificationChannelHighImportance(app, "uncreated_channel"))
     }
 }

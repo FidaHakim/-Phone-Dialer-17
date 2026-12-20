@@ -79,15 +79,24 @@ import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notes
 import androidx.compose.material.icons.outlined.PostAdd
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Voicemail
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiCalling3
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.example.localcall.LocalCallTransport
+import com.example.localcall.LocalPeerDevice
+import com.example.localcall.LocalPeerIdentity
+import com.example.localcall.RegisteredNumberDevice
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -217,7 +226,11 @@ fun ContactInfoScreen(
     onBlock: () -> Unit,
     onDelete: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onLocalCall: ((contactName: String, phoneNumber: String) -> Unit)? = null
+    onLocalCall: ((contactName: String, phoneNumber: String) -> Unit)? = null,
+    registeredPeers: List<LocalPeerDevice> = emptyList(),
+    selfPhoneNumber: String = "",
+    onRefreshRegisteredDevices: (() -> Unit)? = null,
+    onSaveSelfPhoneNumber: ((String) -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
 
@@ -268,6 +281,35 @@ fun ContactInfoScreen(
     }
     val phones = details.phones.ifEmpty { listOf(ContactPhoneEntry(contact.phoneNumber, contact.label)) }
     val primaryPhone = phones.firstOrNull()?.number ?: contact.phoneNumber
+    var deviceCacheRevision by remember { mutableStateOf(0) }
+    val bondedBtPeers = remember(context, deviceCacheRevision) {
+        val hasPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) emptyList()
+        else runCatching {
+            val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            bm?.adapter?.takeIf { it.isEnabled }?.bondedDevices.orEmpty().map { dev ->
+                LocalPeerDevice(
+                    peerId = dev.address.orEmpty(),
+                    displayName = dev.name?.takeIf { it.isNotBlank() } ?: dev.address.orEmpty(),
+                    transport = LocalCallTransport.BLUETOOTH,
+                    bluetoothAddress = dev.address
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+    val registeredDevices: List<RegisteredNumberDevice> = remember(phones, contact.name, registeredPeers, bondedBtPeers, deviceCacheRevision) {
+        phones.mapNotNull { entry ->
+            LocalPeerIdentity.getRegisteredDeviceForNumber(
+                context = context,
+                phoneNumber = entry.number,
+                contactName = contact.name,
+                livePeers = registeredPeers,
+                bondedBtPeers = bondedBtPeers
+            )
+        }.distinctBy { "${it.deviceName}|${it.transport}|${it.phoneHash}" }
+    }
+    val primaryRegisteredDevice = registeredDevices.firstOrNull()
     val effectiveSimSlot = if (contact.preferredSimSlot in 1..2) contact.preferredSimSlot else defaultSimSlot.coerceIn(1, 2)
     val carrierDisplay = details.carrierName.ifBlank {
         when (contact.preferredSimSlot) {
@@ -364,7 +406,7 @@ fun ContactInfoScreen(
             IconButton(
                 onClick = {
                     scope.launch {
-                        listState.animateScrollToItem(4)
+                        listState.animateScrollToItem(5)
                     }
                 },
                 modifier = Modifier
@@ -617,6 +659,156 @@ fun ContactInfoScreen(
                                     subtitle = "Notes",
                                     onClick = onEditClick
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // 2b: Registered device for contact number(s) shown directly below contact info
+                item(key = "registered_device_card") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("contact_info_registered_device_card"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(GroupCardTopShape)
+                                .background(ContactPillBg)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Registered device",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ContactInkPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        deviceCacheRevision++
+                                        onRefreshRegisteredDevices?.invoke()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("contact_info_refresh_device_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Refresh registered device",
+                                        tint = ContactInkSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (registeredDevices.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(GroupCardBottomShape)
+                                    .background(ContactCardBg)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Smartphone,
+                                        contentDescription = "No registered device",
+                                        tint = ContactInkSecondary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "No device registered with this number",
+                                            fontSize = 15.sp,
+                                            color = ContactInkPrimary,
+                                            modifier = Modifier.testTag("contact_info_registered_device_name")
+                                        )
+                                        Text(
+                                            text = if (primaryPhone.isNotBlank()) {
+                                                "${formatFriendlyPhoneDisplay(primaryPhone)} · Tap refresh when nearby on Wi-Fi"
+                                            } else {
+                                                "Add a phone number to match devices automatically"
+                                            },
+                                            fontSize = 12.5.sp,
+                                            color = ContactInkSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            registeredDevices.forEachIndexed { idx, reg ->
+                                val isLast = idx == registeredDevices.lastIndex
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(if (isLast) GroupCardBottomShape else GroupCardMidShape)
+                                        .background(ContactCardBg)
+                                        .clickable {
+                                            val numToDial = reg.phoneNumber.ifBlank { primaryPhone }
+                                            if (onLocalCall != null) {
+                                                onLocalCall(contact.name, numToDial)
+                                            } else {
+                                                showLocalCallDialog = true
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (reg.transport == LocalCallTransport.BLUETOOTH) {
+                                                Icons.Outlined.Bluetooth
+                                            } else {
+                                                Icons.Outlined.Smartphone
+                                            },
+                                            contentDescription = "Registered device",
+                                            tint = if (reg.isLiveOnline) ContactOlivePrimary else ContactInkSecondary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(16.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = reg.deviceName,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = ContactInkPrimary,
+                                                modifier = Modifier.testTag(
+                                                    if (idx == 0) "contact_info_registered_device_name"
+                                                    else "contact_info_registered_device_name_$idx"
+                                                )
+                                            )
+                                            val transportLabel = if (reg.transport == LocalCallTransport.WIFI_LAN) {
+                                                "Wi-Fi"
+                                            } else {
+                                                "Bluetooth"
+                                            }
+                                            val stateLabel = if (reg.isLiveOnline) "Available" else "Registered"
+                                            val numDisplay = formatFriendlyPhoneDisplay(reg.phoneNumber.ifBlank { primaryPhone })
+                                            Text(
+                                                text = "$stateLabel via $transportLabel · $numDisplay",
+                                                fontSize = 12.5.sp,
+                                                color = if (reg.isLiveOnline) ContactOlivePrimary else ContactInkSecondary
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -956,7 +1148,11 @@ fun ContactInfoScreen(
                         ContactSettingsRow(
                             icon = Icons.Outlined.WifiCalling3,
                             title = "Local Call (Bluetooth / Wi-Fi)",
-                            subtitle = "Auto: Wi-Fi LAN when connected, or Bluetooth when off",
+                            subtitle = if (primaryRegisteredDevice != null) {
+                                "Device: ${primaryRegisteredDevice.deviceName} · Number-verified"
+                            } else {
+                                "Identified by contact number · Never rings strangers"
+                            },
                             shape = GroupCardBottomShape,
                             modifier = Modifier.testTag("contact_info_local_call_row"),
                             onClick = {
@@ -1262,16 +1458,31 @@ fun ContactInfoScreen(
 
     if (showVerifyDialog) {
         val safetyCode = remember(primaryPhone) { buildSafetyFingerprint(primaryPhone) }
+        val initialSelfPhone = remember(selfPhoneNumber, showVerifyDialog) {
+            selfPhoneNumber.ifBlank { LocalPeerIdentity.getSelfPhoneNumber(context) }
+        }
+        var myPhoneInput by remember(initialSelfPhone) { mutableStateOf(initialSelfPhone) }
+        val myNumberValid = LocalPeerIdentity.hashPhoneDigits(myPhoneInput).isNotEmpty()
         AlertDialog(
             onDismissRequest = { showVerifyDialog = false },
             containerColor = ContactCardBg,
-            title = { Text("Security Verification Code", color = ContactInkPrimary) },
+            title = { Text("Verify Number & Device", color = ContactInkPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Compare this verification code with ${contact.name} to confirm caller identity:",
-                        fontSize = 13.sp,
+                        text = "Local calls verify identity using your contact's phone number (${formatFriendlyPhoneDisplay(primaryPhone)}).",
+                        fontSize = 12.5.sp,
                         color = ContactInkSecondary
+                    )
+                    OutlinedTextField(
+                        value = myPhoneInput,
+                        onValueChange = { myPhoneInput = it.take(24) },
+                        label = { Text("Your Local Call Number") },
+                        placeholder = { Text("e.g. +91 9876543210") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("verify_dialog_self_number_input")
                     )
                     Box(
                         modifier = Modifier
@@ -1279,20 +1490,55 @@ fun ContactInfoScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(ContactPillBg)
                     ) {
-                        Text(
-                            text = safetyCode,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ContactInkPrimary,
-                            letterSpacing = 1.2.sp,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Registered device for ${contact.name}",
+                                fontSize = 12.sp,
+                                color = ContactInkSecondary
+                            )
+                            Text(
+                                text = primaryRegisteredDevice?.deviceName ?: "No device registered yet",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ContactOlivePrimary
+                            )
+                        }
                     }
+                    Text(
+                        text = "Call verification fingerprint: $safetyCode",
+                        fontSize = 11.5.sp,
+                        color = ContactInkSecondary
+                    )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showVerifyDialog = false }) {
-                    Text("Done", color = ContactOlivePrimary)
+                TextButton(
+                    onClick = {
+                        if (myNumberValid) {
+                            LocalPeerIdentity.saveSelfPhoneNumber(context, myPhoneInput.trim())
+                            onSaveSelfPhoneNumber?.invoke(myPhoneInput.trim())
+                            onShowMessage("Saved your Local Call number")
+                        }
+                        showVerifyDialog = false
+                    }
+                ) {
+                    Text(
+                        if (myNumberValid) "Save Number" else "Done",
+                        color = ContactOlivePrimary
+                    )
+                }
+            },
+            dismissButton = {
+                if (primaryRegisteredDevice != null) {
+                    TextButton(
+                        onClick = {
+                            LocalPeerIdentity.clearBoundDeviceForContact(context, primaryPhone, contact.name)
+                            deviceCacheRevision++
+                            onShowMessage("Cleared registered device for ${contact.name}")
+                        }
+                    ) {
+                        Text("Clear Device", color = ContactInkSecondary)
+                    }
                 }
             }
         )
@@ -1324,10 +1570,32 @@ fun ContactInfoScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Call offline over Bluetooth or same Wi-Fi network when both devices have this dialer installed.",
+                        text = "Call offline over Bluetooth or same Wi-Fi network when both devices register their phone numbers in this dialer.",
                         fontSize = 13.sp,
                         color = ContactInkSecondary
                     )
+                    if (primaryRegisteredDevice != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ContactPillBg)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Smartphone,
+                                contentDescription = "Registered device",
+                                tint = ContactOlivePrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Registered Device", fontSize = 12.sp, color = ContactInkSecondary)
+                                Text(primaryRegisteredDevice.deviceName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ContactInkPrimary)
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

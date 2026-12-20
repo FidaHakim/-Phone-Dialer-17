@@ -78,6 +78,16 @@ abstract class DialerDatabase : RoomDatabase() {
                     "ai_dialer_db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    .addCallback(object : Callback() {
+                        override fun onOpen(db: SupportSQLiteDatabase) {
+                            super.onOpen(db)
+                            // Reduce blocking eMMC fsync stalls and cap RAM cache for 2 GB RAM devices
+                            runCatching { db.execSQL("PRAGMA synchronous = NORMAL") }
+                            runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+                            runCatching { db.execSQL("PRAGMA cache_size = -2000") }
+                            runCatching { db.execSQL("PRAGMA mmap_size = 0") }
+                        }
+                    })
                     .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

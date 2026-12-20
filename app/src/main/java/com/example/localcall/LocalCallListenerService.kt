@@ -35,6 +35,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import com.example.audio.DialerFeedbackHelper
+import com.example.audio.NoiseSuppressionLevel
+import com.example.data.preferences.VoiceExtrasPreset
 import com.example.telecom.LockscreenDialerHelper
 import com.example.ui.CallSessionActivity
 
@@ -81,6 +83,7 @@ class LocalCallListenerService : Service() {
                         clients.add(client)
                         sendToClient(client, LocalCallIpc.EVENT_SESSION_STATE, LocalCallIpc.encodeSession(engine.session.value))
                         sendToClient(client, LocalCallIpc.EVENT_SETUP_PROMPT, LocalCallIpc.encodePrompt(engine.setupPrompt.value))
+                        sendToClient(client, LocalCallIpc.EVENT_REGISTERED_PEERS, LocalCallIpc.encodePeerList(engine.registeredPeers.value))
                     }
                     if (data.containsKey(LocalCallIpc.KEY_FLASH_FOR_CALLS)) {
                         flashForCallsEnabled = data.getBoolean(LocalCallIpc.KEY_FLASH_FOR_CALLS, true)
@@ -90,9 +93,11 @@ class LocalCallListenerService : Service() {
                         fullscreenCallerIdEnabled = data.getBoolean(LocalCallIpc.KEY_FULLSCREEN_CALLER_ID, true)
                         persistServicePrefs(fullscreenCallerId = fullscreenCallerIdEnabled)
                     }
+                    applyNoiseBundlePrefs(data)
                     persistServicePrefs(bgEnabled = true)
                     explicitlyStopped = false
                     engine.startPassiveListeners()
+                    engine.publishRegisteredPeers()
                 }
 
                 LocalCallIpc.MSG_UNREGISTER_CLIENT -> {
@@ -109,6 +114,25 @@ class LocalCallListenerService : Service() {
                     val number = data.getString(LocalCallIpc.KEY_PHONE_NUMBER).orEmpty()
                     val isVideo = data.getBoolean(LocalCallIpc.KEY_IS_VIDEO, false)
                     engine.startAutomaticLocalCall(contact, number, isVideo = isVideo)
+                }
+
+                LocalCallIpc.MSG_SET_SELF_PHONE_NUMBER -> {
+                    val phone = data.getString(LocalCallIpc.KEY_PHONE_NUMBER).orEmpty()
+                    if (phone.isNotBlank()) engine.setSelfPhoneNumber(phone)
+                }
+
+                LocalCallIpc.MSG_BIND_CONTACT_DEVICE -> {
+                    val contact = data.getString(LocalCallIpc.KEY_CONTACT_NAME).orEmpty()
+                    val number = data.getString(LocalCallIpc.KEY_PHONE_NUMBER).orEmpty()
+                    val btAddr = data.getString(LocalCallIpc.KEY_BT_ADDRESS).orEmpty()
+                    val devName = data.getString(LocalCallIpc.KEY_DEVICE_NAME).orEmpty()
+                    if (btAddr.isNotBlank()) {
+                        engine.bindContactDevice(number, contact, btAddr, devName)
+                    }
+                }
+
+                LocalCallIpc.MSG_REFRESH_PEERS -> {
+                    engine.refreshDiscoveredPeers()
                 }
 
                 LocalCallIpc.MSG_START_BT_CALL -> {
@@ -153,6 +177,12 @@ class LocalCallListenerService : Service() {
                     engine.setMicYieldedForExternalSpeech(yielded)
                 }
 
+                LocalCallIpc.MSG_SEND_TRANSLATION -> {
+                    LocalCallIpc.decodeTranslation(data)?.let { packet ->
+                        engine.queueOutgoingTranslation(packet)
+                    }
+                }
+
                 LocalCallIpc.MSG_END_CALL -> {
                     stopAlertsAndCancelRingNotification()
                     val reason = data.getString(LocalCallIpc.KEY_REASON)
@@ -172,6 +202,7 @@ class LocalCallListenerService : Service() {
                         fullscreenCallerIdEnabled = data.getBoolean(LocalCallIpc.KEY_FULLSCREEN_CALLER_ID, true)
                         persistServicePrefs(fullscreenCallerId = fullscreenCallerIdEnabled)
                     }
+                    applyNoiseBundlePrefs(data)
                 }
             }
         }
@@ -191,21 +222,31 @@ class LocalCallListenerService : Service() {
         releaseScreenWakeLock()
     }
 
-    private val postWakeLaunchRetryRunnable = Runnable {
-        val current = engine.session.value ?: return@Runnable
+    private fun runWakeLaunchRetry(forceFullScreenAlert: Boolean) {
+        val current = engine.session.value ?: return
         val lockedOrOff = LockscreenDialerHelper.isDeviceLockedOrScreenOff(this)
+        val screenOff = LockscreenDialerHelper.isScreenOff(this)
         if (current.direction == LocalCallDirection.INCOMING &&
             current.phase == LocalCallPhase.RINGING &&
-            (lockedOrOff || fullscreenCallerIdEnabled)
+            (lockedOrOff || screenOff || fullscreenCallerIdEnabled)
         ) {
-            if (lockedOrOff) {
-                wakeScreenBrieflyForIncomingCall()
+            if (lockedOrOff || screenOff) {
+                wakeScreenForIncomingCall()
             }
-            postIncomingRingNotification(current)
-            runCatching {
-                startActivity(buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, current))
-            }
+            val openPending = postIncomingRingNotification(
+                current,
+                forceFullScreenAlert = forceFullScreenAlert && (lockedOrOff || screenOff)
+            )
+            launchCallSessionOrSendPending(current, openPending)
         }
+    }
+
+    private val postWakeLaunchRetryRunnable = Runnable {
+        runWakeLaunchRetry(forceFullScreenAlert = false)
+    }
+
+    private val secondaryWakeLaunchRetryRunnable = Runnable {
+        runWakeLaunchRetry(forceFullScreenAlert = true)
     }
 
     private val serviceMessenger = Messenger(serviceHandler)
@@ -216,6 +257,14 @@ class LocalCallListenerService : Service() {
         flashForCallsEnabled = prefs.getBoolean(LocalCallIpc.PREF_FLASH_ENABLED, true)
         fullscreenCallerIdEnabled = prefs.getBoolean(LocalCallIpc.PREF_FULLSCREEN_CALLER_ID, true)
         engine = LocalCallEngine(applicationContext)
+        val savedNoiseEnabled = prefs.getBoolean(LocalCallIpc.PREF_AI_NOISE_ENABLED, true)
+        val savedNoiseLevel = runCatching {
+            NoiseSuppressionLevel.valueOf(prefs.getString(LocalCallIpc.PREF_AI_NOISE_LEVEL, null) ?: "STRONG")
+        }.getOrDefault(NoiseSuppressionLevel.STRONG)
+        val savedVoicePreset = runCatching {
+            VoiceExtrasPreset.valueOf(prefs.getString(LocalCallIpc.PREF_AI_VOICE_PRESET, null) ?: "NATURAL")
+        }.getOrDefault(VoiceExtrasPreset.NATURAL)
+        engine.updateNoiseCancellation(savedNoiseEnabled, savedNoiseLevel, savedVoicePreset)
         engine.onIncomingLocalRing = { incoming ->
             serviceHandler.post { handleIncomingLocalRing(incoming) }
         }
@@ -247,17 +296,74 @@ class LocalCallListenerService : Service() {
                 }
             }
         }
+        engine.onRemoteTranslation = { packet ->
+            serviceHandler.post {
+                if (clients.isNotEmpty()) {
+                    broadcastBundle(
+                        LocalCallIpc.EVENT_REMOTE_TRANSLATION,
+                        LocalCallIpc.encodeTranslation(packet)
+                    )
+                }
+            }
+        }
+        engine.onRegisteredPeersChanged = { peers ->
+            serviceHandler.post {
+                if (clients.isNotEmpty()) {
+                    broadcastBundle(
+                        LocalCallIpc.EVENT_REGISTERED_PEERS,
+                        LocalCallIpc.encodePeerList(peers)
+                    )
+                }
+            }
+        }
 
         registerSystemListeners()
         ensureForegroundStarted(includeMicrophone = false)
         engine.startPassiveListeners()
+        engine.publishRegisteredPeers()
         serviceHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
+    }
+
+    private fun applyNoiseBundlePrefs(data: Bundle) {
+        val hasEnabled = data.containsKey(LocalCallIpc.KEY_AI_NOISE_ENABLED)
+        val hasLevel = data.containsKey(LocalCallIpc.KEY_AI_NOISE_LEVEL)
+        val hasPreset = data.containsKey(LocalCallIpc.KEY_AI_VOICE_PRESET)
+        if (!hasEnabled && !hasLevel && !hasPreset) return
+        val prefs = getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+        val enabled = if (hasEnabled) {
+            data.getBoolean(LocalCallIpc.KEY_AI_NOISE_ENABLED, true)
+        } else {
+            prefs.getBoolean(LocalCallIpc.PREF_AI_NOISE_ENABLED, true)
+        }
+        val levelName = if (hasLevel) {
+            data.getString(LocalCallIpc.KEY_AI_NOISE_LEVEL)
+        } else {
+            prefs.getString(LocalCallIpc.PREF_AI_NOISE_LEVEL, null)
+        }
+        val presetName = if (hasPreset) {
+            data.getString(LocalCallIpc.KEY_AI_VOICE_PRESET)
+        } else {
+            prefs.getString(LocalCallIpc.PREF_AI_VOICE_PRESET, null)
+        }
+        val level = runCatching { NoiseSuppressionLevel.valueOf(levelName ?: "STRONG") }
+            .getOrDefault(NoiseSuppressionLevel.STRONG)
+        val preset = runCatching { VoiceExtrasPreset.valueOf(presetName ?: "NATURAL") }
+            .getOrDefault(VoiceExtrasPreset.NATURAL)
+        engine.updateNoiseCancellation(enabled, level, preset)
+        persistServicePrefs(
+            aiNoiseEnabled = if (hasEnabled) enabled else null,
+            aiNoiseLevel = if (hasLevel) level.name else null,
+            aiVoicePreset = if (hasPreset) preset.name else null
+        )
     }
 
     private fun persistServicePrefs(
         bgEnabled: Boolean? = null,
         flashEnabled: Boolean? = null,
-        fullscreenCallerId: Boolean? = null
+        fullscreenCallerId: Boolean? = null,
+        aiNoiseEnabled: Boolean? = null,
+        aiNoiseLevel: String? = null,
+        aiVoicePreset: String? = null
     ) {
         runCatching {
             val prefs = getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
@@ -265,6 +371,9 @@ class LocalCallListenerService : Service() {
             if (bgEnabled != null) editor.putBoolean(LocalCallIpc.PREF_BG_ENABLED, bgEnabled)
             if (flashEnabled != null) editor.putBoolean(LocalCallIpc.PREF_FLASH_ENABLED, flashEnabled)
             if (fullscreenCallerId != null) editor.putBoolean(LocalCallIpc.PREF_FULLSCREEN_CALLER_ID, fullscreenCallerId)
+            if (aiNoiseEnabled != null) editor.putBoolean(LocalCallIpc.PREF_AI_NOISE_ENABLED, aiNoiseEnabled)
+            if (aiNoiseLevel != null) editor.putString(LocalCallIpc.PREF_AI_NOISE_LEVEL, aiNoiseLevel)
+            if (aiVoicePreset != null) editor.putString(LocalCallIpc.PREF_AI_VOICE_PRESET, aiVoicePreset)
             editor.apply()
         }
     }
@@ -396,6 +505,7 @@ class LocalCallListenerService : Service() {
         serviceHandler.removeCallbacks(watchdogRunnable)
         serviceHandler.removeCallbacks(releaseScreenWakeRunnable)
         serviceHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+        serviceHandler.removeCallbacks(secondaryWakeLaunchRetryRunnable)
         unregisterSystemListeners()
         stopAlertsAndCancelRingNotification()
         releaseScreenWakeLock()
@@ -547,18 +657,20 @@ class LocalCallListenerService : Service() {
     }
 
     private fun handleIncomingLocalRing(incoming: LocalCallSessionState) {
-        wakeScreenBrieflyForIncomingCall()
+        // Wake display FIRST so Android 13 / Infinix XOS 13 panel controller is already powering on
+        // before SystemUI evaluates fullScreenIntent or CallSessionActivity window flags.
+        wakeScreenForIncomingCall()
         val helper = feedbackHelper ?: DialerFeedbackHelper(applicationContext).also { feedbackHelper = it }
         helper.startIncomingRingtoneAndVibration()
         if (flashForCallsEnabled) {
             helper.startFlashForIncomingCall()
         }
-        postIncomingRingNotification(incoming)
-        maybeLaunchIncomingCallUiDirectly(incoming)
+        val openPending = postIncomingRingNotification(incoming, forceFullScreenAlert = true)
+        maybeLaunchIncomingCallUiDirectly(incoming, openPending)
     }
 
     @Suppress("DEPRECATION")
-    private fun wakeScreenBrieflyForIncomingCall() {
+    private fun wakeScreenForIncomingCall() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         runCatching {
             if (screenWakeLock == null) {
@@ -570,17 +682,24 @@ class LocalCallListenerService : Service() {
                         "SuferLocal:IncomingScreenWake"
                     )
                 }.getOrElse {
-                    pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                            PowerManager.ON_AFTER_RELEASE,
-                        "SuferLocal:IncomingScreenWake"
-                    )
+                    runCatching {
+                        pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                                PowerManager.ON_AFTER_RELEASE,
+                            "SuferLocal:IncomingScreenWake"
+                        )
+                    }.getOrElse {
+                        pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK,
+                            "SuferLocal:IncomingScreenWake"
+                        )
+                    }
                 }.apply { setReferenceCounted(false) }
             }
-            screenWakeLock?.acquire(6_500L)
+            screenWakeLock?.acquire(INCOMING_WAKE_TIMEOUT_MS)
             serviceHandler.removeCallbacks(releaseScreenWakeRunnable)
-            serviceHandler.postDelayed(releaseScreenWakeRunnable, 6_500L)
+            serviceHandler.postDelayed(releaseScreenWakeRunnable, INCOMING_WAKE_TIMEOUT_MS)
         }
     }
 
@@ -590,22 +709,43 @@ class LocalCallListenerService : Service() {
         }
     }
 
-    private fun maybeLaunchIncomingCallUiDirectly(incoming: LocalCallSessionState) {
+    private fun maybeLaunchIncomingCallUiDirectly(
+        incoming: LocalCallSessionState,
+        openPending: PendingIntent?
+    ) {
         val lockedOrScreenOff = LockscreenDialerHelper.isDeviceLockedOrScreenOff(this)
         val notifDenied = !LockscreenDialerHelper.hasPostNotificationsPermission(this)
+        val channelDegraded = !LockscreenDialerHelper.isNotificationChannelHighImportance(this, RING_CHANNEL_ID)
         val fsiDisallowed = !LockscreenDialerHelper.canUseFullScreenIntentCompat(this)
         // Exact WhatsApp behavior when unlocked & POPUP mode: heads-up CallStyle notification;
         // on Lockscreen / Screen Off (or Fullscreen mode / blocked FSI), wake directly into CallSessionActivity.
-        if (lockedOrScreenOff || notifDenied || fsiDisallowed || fullscreenCallerIdEnabled) {
-            runCatching {
-                startActivity(buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, incoming))
-            }
+        if (lockedOrScreenOff || notifDenied || channelDegraded || fsiDisallowed || fullscreenCallerIdEnabled) {
+            launchCallSessionOrSendPending(incoming, openPending)
             serviceHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+            serviceHandler.removeCallbacks(secondaryWakeLaunchRetryRunnable)
             serviceHandler.postDelayed(postWakeLaunchRetryRunnable, WAKE_LAUNCH_RETRY_DELAY_MS)
+            serviceHandler.postDelayed(secondaryWakeLaunchRetryRunnable, WAKE_LAUNCH_SECONDARY_RETRY_MS)
         }
     }
 
-    private fun buildCallSessionIntent(action: String, session: LocalCallSessionState): Intent {
+    private fun launchCallSessionOrSendPending(
+        session: LocalCallSessionState,
+        openPending: PendingIntent?
+    ) {
+        val started = runCatching {
+            startActivity(buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, session))
+            true
+        }.getOrDefault(false)
+        if (!started && openPending != null) {
+            runCatching { openPending.send() }
+        }
+    }
+
+    private fun buildCallSessionIntent(
+        action: String,
+        session: LocalCallSessionState,
+        wakeNonce: Long = 0L
+    ): Intent {
         return Intent(this, CallSessionActivity::class.java).apply {
             this.action = action
             putExtra(LocalCallIpc.KEY_CALL_ID, session.callId)
@@ -613,6 +753,9 @@ class LocalCallListenerService : Service() {
             putExtra(LocalCallIpc.KEY_PHONE_NUMBER, session.phoneNumber)
             putExtra(LocalCallIpc.KEY_TRANSPORT, session.transport.name)
             putExtra(LocalCallIpc.KEY_IS_VIDEO, session.isVideoCall)
+            if (wakeNonce != 0L) {
+                putExtra("com.sufer.callservice.local.WAKE_NONCE", wakeNonce)
+            }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -623,6 +766,8 @@ class LocalCallListenerService : Service() {
 
     private fun stopAlertsAndCancelRingNotification() {
         serviceHandler.removeCallbacks(postWakeLaunchRetryRunnable)
+        serviceHandler.removeCallbacks(secondaryWakeLaunchRetryRunnable)
+        serviceHandler.removeCallbacks(releaseScreenWakeRunnable)
         feedbackHelper?.stopAllIncomingAlerts()
         releaseScreenWakeLock()
         runCatching {
@@ -634,8 +779,9 @@ class LocalCallListenerService : Service() {
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        // Delete legacy visible channel so "Local Call active" never lingers on upgrades
+        // Delete legacy channels so stale/muted settings never linger on upgrades
         runCatching { nm.deleteNotificationChannel(LEGACY_IDLE_CHANNEL_ID) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_RING_CHANNEL_ID) }
 
         if (nm.getNotificationChannel(IDLE_CHANNEL_ID) == null) {
             nm.createNotificationChannel(
@@ -660,9 +806,11 @@ class LocalCallListenerService : Service() {
                     "Incoming Local Calls",
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Incoming Wi-Fi and Bluetooth local calls"
+                    description = "Incoming Wi-Fi and Bluetooth local call full-screen wake"
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     setBypassDnd(true)
+                    enableLights(true)
+                    setShowBadge(true)
                     setSound(null, null)
                 }
             )
@@ -697,26 +845,30 @@ class LocalCallListenerService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun postIncomingRingNotification(session: LocalCallSessionState) {
+    private fun postIncomingRingNotification(
+        session: LocalCallSessionState,
+        forceFullScreenAlert: Boolean = true
+    ): PendingIntent? {
+        val wakeNonce = SystemClock.elapsedRealtime()
+        val openPending = PendingIntent.getActivity(
+            this,
+            RING_NOTIF_ID,
+            buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, session, wakeNonce = wakeNonce),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return openPending
         }
         runCatching {
             ensureChannels()
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            val openPending = PendingIntent.getActivity(
-                this,
-                RING_NOTIF_ID,
-                buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, session),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return openPending
             val answerPending = PendingIntent.getActivity(
                 this,
                 RING_NOTIF_ID + 1,
-                buildCallSessionIntent(LocalCallIpc.ACTION_ANSWER_LOCAL_CALL, session),
+                buildCallSessionIntent(LocalCallIpc.ACTION_ANSWER_LOCAL_CALL, session, wakeNonce = wakeNonce),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val declinePending = PendingIntent.getService(
@@ -743,6 +895,8 @@ class LocalCallListenerService : Service() {
                     "End-to-end encrypted · Bluetooth Local Call"
             }
 
+            // Do NOT call .setSilent(true): Android 13 / Infinix XOS 13 suppresses heads-up and
+            // fullScreenIntent wake when setSilent(true) is applied. Audio is silenced on the channel.
             val builder = NotificationCompat.Builder(this, RING_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle(callerName)
@@ -750,21 +904,26 @@ class LocalCallListenerService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(0)
+                .setSound(null)
+                .setOnlyAlertOnce(!forceFullScreenAlert)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOngoing(true)
                 .setAutoCancel(false)
-                .setSilent(true)
                 .setContentIntent(openPending)
                 .addPerson(callerPerson)
                 .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePending, answerPending))
 
-            val canUseFullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
-                nm.canUseFullScreenIntent()
-            if (canUseFullScreen) {
+            if (LockscreenDialerHelper.canUseFullScreenIntentCompat(this)) {
                 builder.setFullScreenIntent(openPending, true)
             }
 
+            if (forceFullScreenAlert) {
+                runCatching { nm.cancel(RING_NOTIF_ID) }
+            }
             nm.notify(RING_NOTIF_ID, builder.build())
         }
+        return openPending
     }
 
     @SuppressLint("MissingPermission")
@@ -844,13 +1003,16 @@ class LocalCallListenerService : Service() {
 
     companion object {
         private const val LEGACY_IDLE_CHANNEL_ID = "sufer_local_call_listener"
+        private const val LEGACY_RING_CHANNEL_ID = "sufer_local_incoming_call"
         private const val IDLE_CHANNEL_ID = "sufer_local_listener_silent_v2"
-        private const val RING_CHANNEL_ID = "sufer_local_incoming_call"
+        internal const val RING_CHANNEL_ID = "sufer_local_incoming_call_v2"
         private const val ONGOING_CHANNEL_ID = "sufer_local_ongoing_call"
         private const val IDLE_NOTIF_ID = 9400
         private const val RING_NOTIF_ID = 9402
         private const val WATCHDOG_REQ_CODE = 9409
         private const val WATCHDOG_INTERVAL_MS = 45_000L
-        private const val WAKE_LAUNCH_RETRY_DELAY_MS = 240L
+        private const val INCOMING_WAKE_TIMEOUT_MS = 35_000L
+        private const val WAKE_LAUNCH_RETRY_DELAY_MS = 220L
+        private const val WAKE_LAUNCH_SECONDARY_RETRY_MS = 900L
     }
 }

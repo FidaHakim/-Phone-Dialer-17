@@ -15,9 +15,14 @@ import androidx.core.content.ContextCompat
 
 /**
  * Shared lockscreen / screen-off detection and OEM permission helpers tuned for
- * Infinix (Transsion XOS) devices alongside standard Android 10–15 handsets.
+ * Infinix Hot 30 (Transsion XOS 13) devices alongside standard Android 10–15 handsets.
  */
 object LockscreenDialerHelper {
+
+    fun isScreenOff(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive == false
+    }
 
     fun isDeviceLockedOrScreenOff(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -44,6 +49,32 @@ object LockscreenDialerHelper {
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * When granted, Android 10–13 and Transsion XOS 13 exempt background services from
+     * Background Activity Launch (BAL) blocking so incoming calls wake straight to full screen.
+     */
+    fun canDrawOverlaysCompat(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        } else {
+            true
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+
+    fun isNotificationChannelHighImportance(context: Context, channelId: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return true
+        if (!nm.areNotificationsEnabled()) return false
+        val channel = nm.getNotificationChannel(channelId) ?: return true
+        return channel.importance >= NotificationManager.IMPORTANCE_HIGH
     }
 
     fun isTranssionInfinixDevice(
@@ -76,6 +107,45 @@ object LockscreenDialerHelper {
             add(
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                     data = Uri.parse("package:${context.packageName}")
+                }
+            )
+        }
+        return launchFirstResolvable(context, candidates)
+    }
+
+    fun openOverlayPermissionSettings(context: Context): Boolean {
+        val pkg = context.packageName
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                add(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        data = Uri.parse("package:$pkg")
+                    }
+                )
+            }
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$pkg")
+                }
+            )
+        }
+        return launchFirstResolvable(context, candidates)
+    }
+
+    fun openBatteryOptimizationSettings(context: Context): Boolean {
+        val pkg = context.packageName
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                add(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$pkg")
+                    }
+                )
+                add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$pkg")
                 }
             )
         }
@@ -123,6 +193,44 @@ object LockscreenDialerHelper {
                 add(
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                         putExtra(Settings.EXTRA_APP_PACKAGE, pkg)
+                    }
+                )
+            }
+            add(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$pkg")
+                }
+            )
+        }
+        return launchFirstResolvable(context, candidates)
+    }
+
+    fun openTranssionAutostartSettings(context: Context): Boolean {
+        val pkg = context.packageName
+        val candidates = buildList {
+            if (isTranssionInfinixDevice()) {
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.phonemaster",
+                            "com.cyin.himgr.autostart.AutoStartActivity"
+                        )
+                    }
+                )
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.phonemaster",
+                            "com.transsion.phonemaster.autostart.AutoStartActivity"
+                        )
+                    }
+                )
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.phonemaster",
+                            "com.transsion.phonemaster.main.MainActivity"
+                        )
                     }
                 )
             }

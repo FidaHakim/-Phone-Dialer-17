@@ -33,8 +33,18 @@ class StableVoiceAndTranslationTest {
 
     @Test
     fun appVersionMatchesExpectedReleaseVersion() {
-        assertEquals("7.3.0.183", BuildConfig.VERSION_NAME)
-        assertEquals(70300183, BuildConfig.VERSION_CODE)
+        assertEquals("7.3.5.467", BuildConfig.VERSION_NAME)
+        assertEquals(70305467, BuildConfig.VERSION_CODE)
+    }
+
+    @Test
+    fun contactPhotoCache_classifiesEntryLevelAndMidRangeRamAccurately() {
+        // 2 GB entry-level device -> classified as low-RAM
+        assertTrue(com.example.ui.components.ContactPhotoCache.classifyLowEndRam(false, 1950L, 192L))
+        assertTrue(com.example.ui.components.ContactPhotoCache.classifyLowEndRam(true, 4096L, 256L))
+        // 4 GB / 8 GB devices with standard 256 MB VM heap must NOT be throttled down
+        assertFalse(com.example.ui.components.ContactPhotoCache.classifyLowEndRam(false, 3800L, 256L))
+        assertFalse(com.example.ui.components.ContactPhotoCache.classifyLowEndRam(false, 7800L, 256L))
     }
 
     @Test
@@ -135,7 +145,18 @@ class StableVoiceAndTranslationTest {
         }
         val wav = NoiseReductionEngine.wrapPcmAsWav(pcm, 16_000)
         val profile = PureVoiceDspProcessor.analyzeWavNoiseProfile(wav)
-        assertTrue(profile.noiseType in listOf("Fan/AC", "Wind", "Street Traffic", "Crowd", "Quiet"))
+        assertTrue(
+            "Unexpected noiseType: ${profile.noiseType}",
+            profile.noiseType in listOf(
+                "Fan / AC",
+                "Wind / Motorbike",
+                "Street Traffic",
+                "Crowd / Babble",
+                "Electrical Hum",
+                "Keyboard / Clatter",
+                "Quiet"
+            )
+        )
         assertTrue(profile.summary.isNotBlank())
     }
 

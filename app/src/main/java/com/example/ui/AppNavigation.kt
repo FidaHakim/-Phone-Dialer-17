@@ -37,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +70,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.data.preferences.CallerIdDisplayMode
+import com.example.localcall.LocalPeerIdentity
 import com.example.telecom.LockscreenDialerHelper
 import com.example.telecom.TelecomCallBridge
 import com.example.ui.components.IncomingCallOverlay
@@ -93,6 +95,7 @@ import com.example.ui.screens.SpeedDialSettingsScreen
 import com.example.ui.screens.StandaloneTranslatorScreen
 import com.example.ui.screens.UnknownIdentificationScreen
 import com.example.ui.theme.DialerGreen
+import com.example.ui.theme.DialerGreenDark
 import androidx.compose.runtime.withFrameNanos
 
 object DialerRoutes {
@@ -125,6 +128,7 @@ fun DialerAppRoot(
     val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
     val isStandaloneTranslatorOpen by viewModel.isStandaloneTranslatorOpen.collectAsStateWithLifecycle()
     val localCallSetupPrompt by viewModel.localCallSetupPrompt.collectAsStateWithLifecycle()
+    val registeredLocalPeers by viewModel.registeredLocalPeers.collectAsStateWithLifecycle()
 
     val localCallPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -273,7 +277,7 @@ fun DialerAppRoot(
             (isStandaloneTranslatorOpen && activeCall == null) ||
             (incomingCall != null && settings.callerIdDisplayMode == CallerIdDisplayMode.FULLSCREEN)
     if (!view.isInEditMode) {
-        SideEffect {
+        DisposableEffect(view, isDarkOverlayVisible) {
             var ctx = view.context
             while (ctx is ContextWrapper && ctx !is Activity) {
                 ctx = ctx.baseContext
@@ -281,6 +285,7 @@ fun DialerAppRoot(
             (ctx as? Activity)?.window?.let { window ->
                 WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDarkOverlayVisible
             }
+            onDispose { }
         }
     }
 
@@ -476,7 +481,11 @@ fun DialerAppRoot(
                         onShowMessage = viewModel::showStatusMessage,
                         onLocalCall = { name, number ->
                             viewModel.startLocalCall(name, number)
-                        }
+                        },
+                        registeredPeers = registeredLocalPeers,
+                        selfPhoneNumber = settings.myPhoneNumber,
+                        onRefreshRegisteredDevices = viewModel::refreshLocalRegisteredPeers,
+                        onSaveSelfPhoneNumber = viewModel::registerSelfLocalCallNumber
                     )
                 }
             }
@@ -595,7 +604,8 @@ fun DialerAppRoot(
                     settings = settings,
                     onBack = { navController.popBackStack() },
                     onSelectDefaultSim = viewModel::updateDefaultSimSlot,
-                    onToggleSetting = viewModel::updateSettingBoolean
+                    onToggleSetting = viewModel::updateSettingBoolean,
+                    onSaveSelfPhoneNumber = viewModel::registerSelfLocalCallNumber
                 )
             }
 
@@ -615,6 +625,15 @@ fun DialerAppRoot(
                 var hasNotifPerm by remember {
                     mutableStateOf(LockscreenDialerHelper.hasPostNotificationsPermission(context))
                 }
+                var isChannelHealthy by remember {
+                    mutableStateOf(com.example.telecom.CallNotificationHelper.isIncomingChannelHealthy(context))
+                }
+                var canDrawOverlays by remember {
+                    mutableStateOf(LockscreenDialerHelper.canDrawOverlaysCompat(context))
+                }
+                var isIgnoringBatteryOpt by remember {
+                    mutableStateOf(LockscreenDialerHelper.isIgnoringBatteryOptimizations(context))
+                }
                 val isTranssion = remember { LockscreenDialerHelper.isTranssionInfinixDevice() }
                 val callerIdLifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(callerIdLifecycleOwner) {
@@ -622,6 +641,9 @@ fun DialerAppRoot(
                         if (event == Lifecycle.Event.ON_RESUME) {
                             canUseFsi = LockscreenDialerHelper.canUseFullScreenIntentCompat(context)
                             hasNotifPerm = LockscreenDialerHelper.hasPostNotificationsPermission(context)
+                            isChannelHealthy = com.example.telecom.CallNotificationHelper.isIncomingChannelHealthy(context)
+                            canDrawOverlays = LockscreenDialerHelper.canDrawOverlaysCompat(context)
+                            isIgnoringBatteryOpt = LockscreenDialerHelper.isIgnoringBatteryOptimizations(context)
                             viewModel.refreshSystemRoles()
                         }
                     }
@@ -641,12 +663,24 @@ fun DialerAppRoot(
                     },
                     canUseFullScreenIntent = canUseFsi,
                     hasNotificationsPermission = hasNotifPerm,
+                    isIncomingChannelHealthy = isChannelHealthy,
+                    canDrawOverlays = canDrawOverlays,
+                    isIgnoringBatteryOpt = isIgnoringBatteryOpt,
                     isTranssionDevice = isTranssion,
                     onOpenFullScreenSettings = {
                         LockscreenDialerHelper.openFullScreenIntentSettings(context)
                     },
+                    onOpenOverlaySettings = {
+                        LockscreenDialerHelper.openOverlayPermissionSettings(context)
+                    },
+                    onOpenBatterySettings = {
+                        LockscreenDialerHelper.openBatteryOptimizationSettings(context)
+                    },
                     onOpenLockscreenPermissions = {
                         LockscreenDialerHelper.openLockscreenAppPermissions(context)
+                    },
+                    onOpenAutostartSettings = {
+                        LockscreenDialerHelper.openTranssionAutostartSettings(context)
                     }
                 )
             }
@@ -853,6 +887,7 @@ fun DialerAppRoot(
                     onToggleNoiseReduction = { enabled ->
                         viewModel.updateSettingBoolean("ai_noise_reduction", enabled)
                     },
+                    onUpdateSyncIdentity = viewModel::updateTranslationSyncIdentity,
                     onOpenContactsDuringCall = {
                         isInCallMinimized = true
                         viewModel.selectTab(MainTab.CONTACTS)
@@ -883,12 +918,27 @@ fun DialerAppRoot(
         }
 
         localCallSetupPrompt?.let { prompt ->
+            val initialSelfNumber = prompt.selfPhoneNumber.ifBlank {
+                settings.myPhoneNumber.ifBlank { LocalPeerIdentity.getSelfPhoneNumber(context) }
+            }
+            var enteredSelfNumber by remember(prompt.contactName, prompt.phoneNumber, initialSelfNumber) {
+                mutableStateOf(initialSelfNumber)
+            }
+            val selfNumberValid = LocalPeerIdentity.hashPhoneDigits(enteredSelfNumber).isNotEmpty()
+            val targetHash = remember(prompt.phoneNumber) {
+                LocalPeerIdentity.hashPhoneDigits(prompt.phoneNumber)
+            }
+
             AlertDialog(
                 onDismissRequest = viewModel::dismissLocalCallSetupPrompt,
                 containerColor = Color.White,
                 title = {
                     Text(
-                        text = "Local Call (${prompt.contactName})",
+                        text = if (prompt.requiresNumberSetup) {
+                            "Number Verification (${prompt.contactName})"
+                        } else {
+                            "Local Call (${prompt.contactName})"
+                        },
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 18.sp
                     )
@@ -899,9 +949,91 @@ fun DialerAppRoot(
                     ) {
                         Text(
                             text = prompt.message,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             color = Color(0xFF3E403A)
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFEEF7F1),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Dialing Number",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF476252)
+                                )
+                                Text(
+                                    text = prompt.phoneNumber.ifBlank { "Not set" },
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DialerGreenDark
+                                )
+                            }
+                        }
+                        if (prompt.requiresNumberSetup || initialSelfNumber.isBlank()) {
+                            OutlinedTextField(
+                                value = enteredSelfNumber,
+                                onValueChange = { enteredSelfNumber = it.take(24) },
+                                label = { Text("Your Phone Number (for this device)") },
+                                placeholder = { Text("e.g. +91 9876543210") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("local_call_self_number_input")
+                            )
+                        }
+                        if (prompt.nearbyWifiDevices.isNotEmpty()) {
+                            Text(
+                                text = "Nearby Wi-Fi phones",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF6B6E64)
+                            )
+                            prompt.nearbyWifiDevices.take(5).forEach { peer ->
+                                val matchesContactNumber = targetHash.isNotEmpty() && peer.phoneHash == targetHash
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (matchesContactNumber) Color(0xFFEAF7EE) else Color(0xFFF3F6FA),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("local_wifi_peer_${peer.peerId}")
+                                        .let { base ->
+                                            if (matchesContactNumber) {
+                                                base.clickable {
+                                                    viewModel.dismissLocalCallSetupPrompt()
+                                                    viewModel.startLocalCall(prompt.contactName, prompt.phoneNumber)
+                                                }
+                                            } else base
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = peer.displayName,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFF1C1C17),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (matchesContactNumber) "Number Matched" else "Different number",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (matchesContactNumber) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (matchesContactNumber) DialerGreenDark else Color(0xFF6B6E64)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (prompt.pairedDevices.isNotEmpty()) {
                             Text(
                                 text = "Paired Bluetooth phones",
@@ -930,7 +1062,7 @@ fun DialerAppRoot(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${peer.displayName} (Call via Bluetooth)",
+                                            text = "${peer.displayName} (Link to number & Call via BT)",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color(0xFF1C1C17)
@@ -959,7 +1091,7 @@ fun DialerAppRoot(
                                 Text("Grant & Call")
                             }
                         }
-                        !prompt.bluetoothEnabled -> {
+                        !prompt.bluetoothEnabled && !prompt.wifiConnected -> {
                             Button(
                                 onClick = {
                                     runCatching {
@@ -975,6 +1107,34 @@ fun DialerAppRoot(
                                 colors = ButtonDefaults.buttonColors(containerColor = DialerGreen)
                             ) {
                                 Text("Turn on Bluetooth")
+                            }
+                        }
+                        prompt.wifiConnected && selfNumberValid -> {
+                            Button(
+                                onClick = {
+                                    viewModel.registerSelfLocalCallNumber(enteredSelfNumber)
+                                    viewModel.dismissLocalCallSetupPrompt()
+                                    if (targetHash.isNotEmpty()) {
+                                        viewModel.startLocalCall(prompt.contactName, prompt.phoneNumber)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DialerGreen),
+                                modifier = Modifier.testTag("local_call_save_number_and_retry_btn")
+                            ) {
+                                Text(if (targetHash.isNotEmpty()) "Save & Call" else "Save Number")
+                            }
+                        }
+                        prompt.wifiConnected -> {
+                            Button(
+                                onClick = {
+                                    viewModel.dismissLocalCallSetupPrompt()
+                                    if (targetHash.isNotEmpty()) {
+                                        viewModel.startLocalCall(prompt.contactName, prompt.phoneNumber)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DialerGreen)
+                            ) {
+                                Text("Retry Wi-Fi")
                             }
                         }
                         else -> {

@@ -51,6 +51,8 @@ import com.example.localcall.LocalCallIpc
 import com.example.localcall.LocalCallPhase
 import com.example.localcall.LocalCallSetupPrompt
 import com.example.localcall.LocalCallTransport
+import com.example.localcall.LocalPeerDevice
+import com.example.localcall.LocalPeerIdentity
 import com.example.telecom.TelecomCallBridge
 import com.example.telecom.TelecomCallStatus
 import com.example.ui.components.T9Matcher
@@ -151,7 +153,8 @@ data class TranslationMessage(
     val speaker: TranslatorSpeaker,
     val originalText: String,
     val translatedText: String,
-    val isSystemInfo: Boolean = false
+    val isSystemInfo: Boolean = false,
+    val isFromRemotePeer: Boolean = false
 )
 
 @Immutable
@@ -173,7 +176,10 @@ data class TranslatorUiState(
     val livePartialTranslation: String = "",
     val detectedSpeakerLabel: String? = null,
     val engineMode: String = "Online + On-Device",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val syncStatusLabel: String = "",
+    val remoteLiveCaption: String? = null,
+    val remoteLiveCaptionOriginal: String? = null
 )
 
 @Immutable
@@ -283,6 +289,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val localCallClient: LocalCallClient get() = localCallClientDelegate.value
     private val _localCallSetupPrompt = MutableStateFlow<LocalCallSetupPrompt?>(null)
     val localCallSetupPrompt: StateFlow<LocalCallSetupPrompt?> = _localCallSetupPrompt.asStateFlow()
+    private val _registeredLocalPeers = MutableStateFlow<List<LocalPeerDevice>>(emptyList())
+    val registeredLocalPeers: StateFlow<List<LocalPeerDevice>> = _registeredLocalPeers.asStateFlow()
     private val _remoteVideoFrame = MutableStateFlow<ImageBitmap?>(null)
     val remoteVideoFrame: StateFlow<ImageBitmap?> = _remoteVideoFrame.asStateFlow()
     @Volatile
@@ -355,9 +363,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     TelecomCallBridge.setFullscreenCallerIdPreferred(isFullscreenCallerId)
                     if (localCallClientDelegate.isInitialized()) {
                         localCallClient.updateFullscreenCallerId(isFullscreenCallerId)
+                        localCallClient.updateNoiseConfig(
+                            enabled = s.aiNoiseReduction,
+                            level = s.aiNoiseLevel,
+                            preset = s.aiVoiceExtrasPreset
+                        )
                     }
                     if (noiseEngineDelegate.isInitialized()) {
                         noiseEngine.setVoicePreset(s.aiVoiceExtrasPreset)
+                        noiseEngine.setSuppressionLevel(s.aiNoiseLevel)
+                        noiseEngine.setNoiseReductionEnabled(s.aiNoiseReduction)
                     }
                 }
             }
@@ -671,6 +686,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         out
     }
         .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val unknownRecentNumbers: StateFlow<List<String>> = combine(callLogs, deduplicatedContactsFlow) { logs, saved ->
@@ -752,10 +768,14 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingRecordOnAnswer: Boolean = false
     private var pendingSpeakerOnAnswer: Boolean = false
     private var pausedNoiseForTranslator: Boolean = false
+    private val liveTranslationSync = com.example.ai.LiveTranslationSyncBridge()
+    private var lastSyncedCarrierNumber: String = ""
+    private var carrierTranslationSyncStarted: Boolean = false
 
     init {
         // Start Room + DataStore background IO collectors immediately without blocking main thread
         ensureDataStreamsStarted()
+        ensureCarrierTranslationSyncCollectors()
         // Observe ONLY real Android Telecom InCallService call lifecycle on launch
         viewModelScope.launch {
             TelecomCallBridge.snapshot.collect { snap ->
@@ -940,6 +960,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             feedbackHelper.stopAllIncomingAlerts()
                             onCallConnectedSideEffects()
                         }
+                        ensureCarrierTranslationSyncFor(snap.phoneNumber)
                     }
 
                     TelecomCallStatus.DISCONNECTED -> {
@@ -979,6 +1000,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         val s = settings.value
         client.updateFlashForCalls(s.flashForCalls)
         client.updateFullscreenCallerId(s.callerIdDisplayMode == com.example.data.preferences.CallerIdDisplayMode.FULLSCREEN)
+        client.updateNoiseConfig(
+            enabled = s.aiNoiseReduction,
+            level = s.aiNoiseLevel,
+            preset = s.aiVoiceExtrasPreset
+        )
+        val selfPhone = s.myPhoneNumber.ifBlank {
+            com.example.ai.LiveTranslationSyncBridge.resolveLocalSimNumber(getApplication())
+        }.ifBlank {
+            LocalPeerIdentity.getSelfPhoneNumber(getApplication())
+        }
+        if (selfPhone.isNotBlank()) {
+            client.setSelfPhoneNumber(selfPhone)
+        }
         client.startPassiveListeners(keepBackgroundAlive = s.localCallBackgroundService)
         if (localCallStreamsStarted) return
         localCallStreamsStarted = true
@@ -989,8 +1023,18 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             launch {
+                client.registeredPeers.collect { peers ->
+                    _registeredLocalPeers.value = peers
+                }
+            }
+            launch {
                 client.remoteVideoFrame.collect { frame ->
                     _remoteVideoFrame.value = frame
+                }
+            }
+            launch {
+                client.remoteTranslations.collect { packet ->
+                    handleRemoteTranslationPacket(packet)
                 }
             }
             launch {
@@ -1033,6 +1077,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         if (localSession.phase == LocalCallPhase.CONNECTED) {
                             if (!wasConnected) {
                                 lastCallConnectedAtMs = System.currentTimeMillis()
+                                _translatorState.value = _translatorState.value.copy(
+                                    syncStatusLabel = "Synced · Local Call"
+                                )
                                 if (feedbackHelperDelegate.isInitialized()) {
                                     feedbackHelper.stopAllIncomingAlerts()
                                 }
@@ -1091,7 +1138,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         ensureLocalCallEngineStarted()
     }
 
-    fun startLocalCall(contactName: String, phoneNumber: String, isVideo: Boolean = false) {
+    fun startLocalCall(
+        contactName: String,
+        phoneNumber: String,
+        isVideo: Boolean = false
+    ) {
         ensureDataStreamsStarted()
         ensureLocalCallEngineStarted()
         localCallClient.startAutomaticLocalCall(
@@ -1100,6 +1151,47 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             keepBackgroundAlive = settings.value.localCallBackgroundService,
             isVideo = isVideo
         )
+    }
+
+    fun registerSelfLocalCallNumber(phoneNumber: String): Boolean {
+        val clean = phoneNumber.trim()
+        if (LocalPeerIdentity.hashPhoneDigits(clean).isEmpty()) {
+            _statusBanner.value = "Enter a valid phone number (at least 7 digits)"
+            return false
+        }
+        LocalPeerIdentity.saveSelfPhoneNumber(getApplication(), clean)
+        ensureLocalCallEngineStarted()
+        localCallClient.setSelfPhoneNumber(clean)
+        localCallClient.refreshRegisteredPeers()
+        viewModelScope.launch {
+            settingsStore.updateTranslationSyncIdentity(clean, settings.value.translationPairCode)
+        }
+        _statusBanner.value = "Saved your Local Call number"
+        return true
+    }
+
+    fun refreshLocalRegisteredPeers() {
+        ensureDataStreamsStarted()
+        ensureLocalCallEngineStarted()
+        localCallClient.refreshRegisteredPeers()
+    }
+
+    fun bindBluetoothDeviceToContact(
+        phoneNumber: String,
+        contactName: String,
+        bluetoothAddress: String,
+        deviceName: String
+    ) {
+        LocalPeerIdentity.bindContactBluetoothAddress(
+            context = getApplication(),
+            phoneNumber = phoneNumber,
+            contactName = contactName,
+            btAddress = bluetoothAddress,
+            deviceName = deviceName
+        )
+        if (localCallClientDelegate.isInitialized()) {
+            localCallClient.bindContactDevice(phoneNumber, contactName, bluetoothAddress, deviceName)
+        }
     }
 
     fun startBluetoothPeerLocalCall(
@@ -1484,6 +1576,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         pausedNoiseForTranslator = false
         stopSpeechTranslation()
         _remoteVideoFrame.value = null
+        liveTranslationSync.stop()
+        lastSyncedCarrierNumber = ""
+        _translatorState.value = _translatorState.value.copy(
+            syncStatusLabel = "",
+            remoteLiveCaption = null,
+            remoteLiveCaptionOriginal = null
+        )
         if (noiseEngineDelegate.isInitialized()) {
             noiseEngine.setCleanPcmConsumer(null)
             noiseEngine.stop()
@@ -1508,6 +1607,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         translationJob = null
         pausedNoiseForTranslator = false
         stopSpeechTranslation()
+        liveTranslationSync.stop()
+        lastSyncedCarrierNumber = ""
+        _translatorState.value = _translatorState.value.copy(
+            syncStatusLabel = "",
+            remoteLiveCaption = null,
+            remoteLiveCaptionOriginal = null
+        )
         if (noiseEngineDelegate.isInitialized()) {
             noiseEngine.setCleanPcmConsumer(null)
             noiseEngine.stop()
@@ -1698,9 +1804,171 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         _translatorState.value = _translatorState.value.copy(errorMessage = null)
         val cur = _activeCall.value
         if (cur != null) {
+            if (cur.isLocalCall) {
+                _translatorState.value = _translatorState.value.copy(
+                    syncStatusLabel = "Synced · Local Call"
+                )
+            } else {
+                ensureCarrierTranslationSyncFor(cur.phoneNumber)
+            }
             _activeCall.value = cur.copy(isTranslatorScreenOpen = true, isTranslatorActive = true)
         } else {
             _isStandaloneTranslatorOpen.value = true
+        }
+    }
+
+    fun updateTranslationSyncIdentity(myPhoneNumber: String, pairCode: String) {
+        viewModelScope.launch {
+            settingsStore.updateTranslationSyncIdentity(myPhoneNumber, pairCode)
+            val resolvedSelfPhone = myPhoneNumber.ifBlank {
+                com.example.ai.LiveTranslationSyncBridge.resolveLocalSimNumber(getApplication())
+            }
+            if (resolvedSelfPhone.isNotBlank()) {
+                com.example.localcall.LocalPeerIdentity.saveSelfPhoneNumber(getApplication(), resolvedSelfPhone)
+                if (localCallClientDelegate.isInitialized()) {
+                    localCallClient.setSelfPhoneNumber(resolvedSelfPhone)
+                }
+            }
+            val cur = _activeCall.value
+            if (cur != null && !cur.isLocalCall) {
+                lastSyncedCarrierNumber = ""
+                liveTranslationSync.start(
+                    myNumber = resolvedSelfPhone,
+                    peerNumber = cur.phoneNumber,
+                    pairCode = pairCode
+                )
+            }
+        }
+    }
+
+    private fun ensureCarrierTranslationSyncCollectors() {
+        if (carrierTranslationSyncStarted) return
+        carrierTranslationSyncStarted = true
+        viewModelScope.launch {
+            launch {
+                liveTranslationSync.incomingTranslations.collect { packet ->
+                    handleRemoteTranslationPacket(packet)
+                }
+            }
+            launch {
+                liveTranslationSync.statusLabel.collect { label ->
+                    val isLocal = _activeCall.value?.isLocalCall == true
+                    if (!isLocal) {
+                        _translatorState.value = _translatorState.value.copy(syncStatusLabel = label)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureCarrierTranslationSyncFor(peerNumber: String) {
+        if (peerNumber.isBlank() || peerNumber.equals("Unknown", ignoreCase = true)) return
+        val s = settings.value
+        val myNum = s.myPhoneNumber.ifBlank {
+            com.example.ai.LiveTranslationSyncBridge.resolveLocalSimNumber(getApplication())
+        }
+        val key = "$myNum|$peerNumber|${s.translationPairCode}"
+        if (lastSyncedCarrierNumber == key && liveTranslationSync.isActive()) return
+        lastSyncedCarrierNumber = key
+        liveTranslationSync.start(
+            myNumber = myNum,
+            peerNumber = peerNumber,
+            pairCode = s.translationPairCode
+        )
+    }
+
+    private fun broadcastTranslationToPeer(
+        originalText: String,
+        translatedText: String,
+        sourceLang: String,
+        targetLang: String
+    ) {
+        val call = _activeCall.value ?: return
+        val packet = com.example.localcall.RemoteTranslationPacket(
+            senderId = liveTranslationSync.localSenderId,
+            sourceLang = sourceLang,
+            targetLang = targetLang,
+            originalText = originalText,
+            translatedText = translatedText,
+            isPartial = false,
+            timestampMs = System.currentTimeMillis()
+        )
+        if (call.isLocalCall) {
+            if (localCallClientDelegate.isInitialized()) {
+                localCallClient.sendTranslationPacket(packet)
+            }
+        } else {
+            ensureCarrierTranslationSyncFor(call.phoneNumber)
+            liveTranslationSync.publish(packet)
+        }
+    }
+
+    private fun handleRemoteTranslationPacket(packet: com.example.localcall.RemoteTranslationPacket) {
+        if (_activeCall.value == null) return
+        val s = settings.value
+        val msgId = packet.timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val displayInitial = packet.translatedText.ifBlank { packet.originalText }
+        if (displayInitial.isBlank()) return
+        val existingList = _translatorState.value.messages
+        if (existingList.any { it.isFromRemotePeer && it.id == msgId && it.originalText == packet.originalText }) {
+            return
+        }
+        val newMsg = TranslationMessage(
+            id = msgId,
+            speaker = TranslatorSpeaker.OTHER_PERSON,
+            originalText = packet.originalText,
+            translatedText = displayInitial,
+            isFromRemotePeer = true
+        )
+        _translatorState.value = _translatorState.value.copy(
+            messages = existingList + newMsg,
+            remoteLiveCaption = displayInitial,
+            remoteLiveCaptionOriginal = packet.originalText.takeIf { it.isNotBlank() && it != displayInitial },
+            detectedSpeakerLabel = "Caller (${packet.sourceLang.ifBlank { s.translatorOtherLanguage }} → ${s.translatorMyLanguage})"
+        )
+
+        val targetMatchesMine = packet.targetLang.isNotBlank() &&
+            packet.targetLang.equals(s.translatorMyLanguage, ignoreCase = true)
+
+        if (!targetMatchesMine && packet.originalText.isNotBlank()) {
+            viewModelScope.launch {
+                val srcLang = packet.sourceLang.ifBlank { s.translatorOtherLanguage }
+                var reTranslated = displayInitial
+                runCatching {
+                    translationEngine.translateUtteranceStream(
+                        utterance = packet.originalText,
+                        sourceLanguage = srcLang,
+                        targetLanguage = s.translatorMyLanguage,
+                        speakerLabel = "Caller",
+                        allowOnlineApi = true
+                    ).collect { chunk ->
+                        if (chunk.translatedText.isNotBlank()) {
+                            reTranslated = chunk.translatedText
+                        }
+                    }
+                }
+                _translatorState.value = _translatorState.value.copy(
+                    messages = _translatorState.value.messages.map { item ->
+                        if (item.id == msgId && item.isFromRemotePeer) {
+                            item.copy(translatedText = reTranslated)
+                        } else item
+                    },
+                    remoteLiveCaption = reTranslated
+                )
+                if (settings.value.translatorSpeakAloud && reTranslated.isNotBlank()) {
+                    voiceHelper.speak(
+                        text = reTranslated,
+                        languageName = s.translatorMyLanguage,
+                        inCall = (_activeCall.value != null)
+                    )
+                }
+            }
+        } else if (settings.value.translatorSpeakAloud && displayInitial.isNotBlank()) {
+            voiceHelper.speak(
+                text = displayInitial,
+                languageName = s.translatorMyLanguage,
+                inCall = (_activeCall.value != null)
+            )
         }
     }
 
@@ -1866,6 +2134,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     s.translatorOtherLanguage
                 } else {
                     s.translatorMyLanguage
+                }
+                val sentSourceLang = if (resolvedSpeaker == TranslatorSpeaker.ME) {
+                    s.translatorMyLanguage
+                } else {
+                    s.translatorOtherLanguage
+                }
+                if (resolvedSpeaker == TranslatorSpeaker.ME) {
+                    broadcastTranslationToPeer(
+                        originalText = text,
+                        translatedText = finalTranslation,
+                        sourceLang = sentSourceLang,
+                        targetLang = ttsTargetLang
+                    )
                 }
                 if (settings.value.translatorSpeakAloud) {
                     voiceHelper.speak(
@@ -2149,6 +2430,19 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                         s.translatorOtherLanguage
                     } else {
                         s.translatorMyLanguage
+                    }
+                    val srcLang = if (cachedSpeaker == TranslatorSpeaker.ME) {
+                        s.translatorMyLanguage
+                    } else {
+                        s.translatorOtherLanguage
+                    }
+                    if (cachedSpeaker == TranslatorSpeaker.ME) {
+                        broadcastTranslationToPeer(
+                            originalText = clean,
+                            translatedText = cachedTx,
+                            sourceLang = srcLang,
+                            targetLang = targetLang
+                        )
                     }
                     if (s.translatorSpeakAloud) {
                         voiceHelper.speak(
@@ -2561,6 +2855,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setNoiseSuppressionLevel(level: NoiseSuppressionLevel) {
         noiseEngine.setSuppressionLevel(level)
+        getApplication<Application>()
+            .getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(LocalCallIpc.PREF_AI_NOISE_LEVEL, level.name)
+            .apply()
+        if (localCallClientDelegate.isInitialized()) {
+            val s = settings.value
+            localCallClient.updateNoiseConfig(s.aiNoiseReduction, level, s.aiVoiceExtrasPreset)
+        }
         viewModelScope.launch {
             settingsStore.updateNoiseLevel(level)
         }
@@ -2599,6 +2902,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (keyName == "ai_noise_reduction") {
                 noiseEngine.setNoiseReductionEnabled(value)
+                getApplication<Application>()
+                    .getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(LocalCallIpc.PREF_AI_NOISE_ENABLED, value)
+                    .apply()
+                if (localCallClientDelegate.isInitialized()) {
+                    val s = settings.value
+                    localCallClient.updateNoiseConfig(value, s.aiNoiseLevel, s.aiVoiceExtrasPreset)
+                }
                 // Never run a background AudioRecord during cellular calls unless user explicitly started live Noise Lab.
                 if (_activeCall.value != null && noiseEngineDelegate.isInitialized() && noiseEngine.telemetry.value.isActive) {
                     noiseEngine.setCleanPcmConsumer(null)
@@ -2673,6 +2985,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     fun updateVoiceExtrasPreset(preset: VoiceExtrasPreset) {
         ensureDataStreamsStarted()
         noiseEngine.setVoicePreset(preset)
+        getApplication<Application>()
+            .getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(LocalCallIpc.PREF_AI_VOICE_PRESET, preset.name)
+            .apply()
+        if (localCallClientDelegate.isInitialized()) {
+            val s = settings.value
+            localCallClient.updateNoiseConfig(s.aiNoiseReduction, s.aiNoiseLevel, preset)
+        }
         viewModelScope.launch {
             settingsStore.updateVoiceExtrasPreset(preset)
         }
@@ -2855,6 +3176,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openContactInfo(contact: ContactEntity) {
         ensureDataStreamsStarted()
+        refreshLocalRegisteredPeers()
         _selectedContactId.value = contact.id
         _activeContactForInfo.value = contact
         _activeContactDetails.value = ContactRichDetails(
@@ -3113,6 +3435,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (voiceHelperDelegate.isInitialized()) {
             voiceHelper.release()
         }
+        liveTranslationSync.stop()
         if (localCallClientDelegate.isInitialized()) {
             localCallClient.unbindKeepingServiceAlive()
         }

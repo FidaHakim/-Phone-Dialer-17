@@ -92,6 +92,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -138,6 +139,7 @@ import com.example.ui.components.DialpadSection
 import com.example.ui.components.FloatingDialerBottomDock
 import com.example.ui.components.FloatingHeaderUtilityPill
 import com.example.ui.components.GoogleSearchPillBar
+import com.example.ui.components.LocalListScrollingCheck
 import com.example.ui.theme.CallMissedRed
 import com.example.ui.theme.DialerBackground
 import com.example.ui.theme.DialerDivider
@@ -148,7 +150,10 @@ import com.example.ui.theme.DialerSurfaceVariant
 import com.example.ui.theme.DialerTextPrimary
 import com.example.ui.theme.DialerTextSecondary
 import com.example.ui.theme.DialerTextTertiary
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
@@ -164,6 +169,16 @@ private val ContactsSearchTextStyle = TextStyle(
     color = Color(0xFF141619),
     fontSize = 15.sp
 )
+private val ContactRowNameStyle = TextStyle(
+    color = Color(0xFF141619),
+    fontSize = 16.sp,
+    fontWeight = FontWeight.Normal
+)
+private val ContactSectionHeaderStyle = TextStyle(
+    color = Color(0xFF141619),
+    fontSize = 14.sp,
+    fontWeight = FontWeight.Normal
+)
 private val CallerRiskBadgeShape = RoundedCornerShape(6.dp)
 private val CallLogDateTextStyle = TextStyle(
     fontSize = 12.sp,
@@ -175,6 +190,19 @@ private val SpamPillColor = Color(0xFFD97706)
 private val SpamPillBg = Color(0xFFD97706).copy(alpha = 0.12f)
 private val SafePillColor = DialerGreenDark
 private val SafePillBg = DialerGreenDark.copy(alpha = 0.12f)
+private val ContactsSectionHeaderModifier = Modifier
+    .fillMaxWidth()
+    .padding(start = 20.dp, end = 34.dp, top = 10.dp, bottom = 6.dp)
+private val CallLogInfoBtnModifier = Modifier.size(48.dp)
+private val CallLogHandsetModifier = Modifier.size(18.dp)
+private val CallLogInfoIconModifier = Modifier.size(21.dp)
+private val CallLogGap14 = Modifier.width(14.dp)
+private val CallLogGap10 = Modifier.width(10.dp)
+private val CallLogSubtitleGap = Modifier.height(2.dp)
+private val ContactRowModifierBase = Modifier
+    .fillMaxWidth()
+    .height(60.dp)
+private val ContactAvatarGap = Modifier.width(16.dp)
 
 @OptIn(ExperimentalFoundationApi::class)
 private class LookaheadLazyListPrefetchStrategy(
@@ -262,11 +290,10 @@ private class LookaheadLazyListPrefetchStrategy(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun rememberLookaheadLazyListState(lookaheadCount: Int = 3): LazyListState {
+private fun rememberLookaheadLazyListState(lookaheadCount: Int = 5): LazyListState {
     val context = LocalContext.current
     val effectiveCount = remember(context, lookaheadCount) {
-        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        if (am?.isLowRamDevice == true) lookaheadCount.coerceAtMost(2) else lookaheadCount
+        if (ContactPhotoCache.isLowEndRamDevice(context)) lookaheadCount.coerceAtMost(3) else lookaheadCount
     }
     val strategy = remember(effectiveCount) { LookaheadLazyListPrefetchStrategy(effectiveCount) }
     return rememberLazyListState(prefetchStrategy = strategy)
@@ -337,8 +364,8 @@ fun MainDialerScreen(
     onDismissPostCallPopup: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    val recentsListState = rememberLookaheadLazyListState(lookaheadCount = 3)
-    val contactsListState = rememberLookaheadLazyListState(lookaheadCount = 3)
+    val recentsListState = rememberLookaheadLazyListState(lookaheadCount = 5)
+    val contactsListState = rememberLookaheadLazyListState(lookaheadCount = 5)
     var selectedCallLogForInfo by remember { mutableStateOf<CallLogEntity?>(null) }
     var pendingCall by remember { mutableStateOf<PendingCallRequest?>(null) }
 
@@ -523,7 +550,7 @@ fun MainDialerScreen(
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = false,
-            beyondViewportPageCount = 0,
+            beyondViewportPageCount = 1,
             key = { it },
             modifier = Modifier.fillMaxSize()
         ) { page ->
@@ -879,15 +906,16 @@ private fun RecentsTabContent(
 
         val listBottomPadding = if (isDialpadVisible) 380.dp else 104.dp
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clipToBounds()
-                .testTag("recents_list"),
-            contentPadding = PaddingValues(top = 4.dp, bottom = listBottomPadding)
-        ) {
+        CompositionLocalProvider(LocalListScrollingCheck provides { listState.isScrollInProgress }) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .testTag("recents_list"),
+                contentPadding = PaddingValues(top = 4.dp, bottom = listBottomPadding)
+            ) {
             if (matchedContacts.isNotEmpty()) {
                 items(
                     items = matchedContacts,
@@ -999,6 +1027,7 @@ private fun RecentsTabContent(
                 }
             }
         }
+        }
     }
 }
 
@@ -1025,11 +1054,7 @@ private fun RecentsLogListItem(
             onLongClick = rowOnInfoClick,
             onInfoClick = rowOnInfoClick
         )
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = expandVertically(tween(150)) + fadeIn(tween(130)),
-            exit = shrinkVertically(tween(130)) + fadeOut(tween(100))
-        ) {
+        if (isExpanded) {
             Surface(
                 shape = ExpandedTrayShape,
                 color = Color.White,
@@ -1175,9 +1200,9 @@ private fun CallLogRow(
         CallDirectionHandsetIcon(
             direction = item.direction,
             tint = if (isMissed) CallMissedRed else DialerTextTertiary,
-            modifier = Modifier.size(18.dp)
+            modifier = CallLogHandsetModifier
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = CallLogGap14)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = displayTitle,
@@ -1187,7 +1212,7 @@ private fun CallLogRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = CallLogSubtitleGap)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1230,7 +1255,7 @@ private fun CallLogRow(
                 }
             }
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = CallLogGap10)
         Text(
             text = rowModel.compactDate,
             style = CallLogDateTextStyle,
@@ -1238,15 +1263,13 @@ private fun CallLogRow(
         )
         IconButton(
             onClick = onInfoClick,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("call_log_info_${item.id}")
+            modifier = CallLogInfoBtnModifier.testTag("call_log_info_${item.id}")
         ) {
             Icon(
                 imageVector = Icons.Outlined.Info,
                 contentDescription = "Call details",
                 tint = DialerTextPrimary,
-                modifier = Modifier.size(21.dp)
+                modifier = CallLogInfoIconModifier
             )
         }
     }
@@ -1274,10 +1297,13 @@ private fun GoogleContactsTabContent(
     var showProfileDialog by remember { mutableStateOf(false) }
     var showGroupsDialog by remember { mutableStateOf(false) }
 
+    var scrollJumpJob by remember { mutableStateOf<Job?>(null) }
     val staticTopOffset = (if (!hasContactsPerm) 1 else 0) + 2
 
-    // Warm circular avatar thumbnails ahead of viewport without stealing frame budget during flings
-    LaunchedEffect(listState, contactsUiState.listItems, staticTopOffset) {
+    val isLowEnd = remember(context) { ContactPhotoCache.isLowEndRamDevice(context) }
+
+    // Warm circular avatar thumbnails strictly after scrolling settles so 2 GB RAM / eMMC devices stay smooth
+    LaunchedEffect(listState, contactsUiState.listItems, staticTopOffset, isLowEnd) {
         snapshotFlow {
             val layoutInfo = listState.layoutInfo
             val visible = layoutInfo.visibleItemsInfo
@@ -1286,26 +1312,37 @@ private fun GoogleContactsTabContent(
             Triple(first, last, listState.isScrollInProgress)
         }
             .distinctUntilChanged()
-            .collect { (firstVisible, lastVisible, isScrolling) ->
+            .conflate()
+            .collectLatest { (firstVisible, lastVisible, isScrolling) ->
                 val items = contactsUiState.listItems
-                if (items.isEmpty()) return@collect
+                if (items.isEmpty()) return@collectLatest
                 if (isScrolling) {
-                    delay(95L)
+                    delay(if (isLowEnd) 220L else 130L)
+                    if (listState.isScrollInProgress) return@collectLatest
                 }
-                val startIdx = (firstVisible - staticTopOffset - 2).coerceAtLeast(0)
-                val endIdx = (lastVisible - staticTopOffset + 6).coerceAtMost(items.lastIndex)
+                val startIdx = (firstVisible - staticTopOffset - if (isLowEnd) 1 else 2).coerceAtLeast(0)
+                val endIdx = (lastVisible - staticTopOffset + if (isLowEnd) 3 else 6).coerceAtMost(items.lastIndex)
+                val maxBatch = if (isLowEnd) 6 else 14
                 if (startIdx <= endIdx) {
                     var urisToWarm: ArrayList<String>? = null
                     for (idx in startIdx..endIdx) {
                         val row = items[idx] as? ContactsListItem.ContactRow ?: continue
                         val uri = row.contact.photoUri
-                        if (!uri.isNullOrBlank() && ContactPhotoCache.getCached(uri) == null) {
-                            if (urisToWarm == null) urisToWarm = ArrayList(8)
+                        if (!uri.isNullOrBlank() &&
+                            ContactPhotoCache.getCached(uri) == null &&
+                            !ContactPhotoCache.isKnownMissing(uri)
+                        ) {
+                            if (urisToWarm == null) urisToWarm = ArrayList(maxBatch)
                             urisToWarm.add(uri)
+                            if (urisToWarm.size >= maxBatch) break
                         }
                     }
                     if (!urisToWarm.isNullOrEmpty()) {
-                        ContactPhotoCache.prefetchPhotos(context, urisToWarm)
+                        ContactPhotoCache.prefetchPhotos(
+                            context = context,
+                            uris = urisToWarm,
+                            shouldPause = { listState.isScrollInProgress }
+                        )
                     }
                 }
             }
@@ -1409,14 +1446,15 @@ private fun GoogleContactsTabContent(
             Spacer(modifier = Modifier.height(6.dp))
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .testTag("contacts_list"),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 158.dp)
-                ) {
+                CompositionLocalProvider(LocalListScrollingCheck provides { listState.isScrollInProgress }) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .testTag("contacts_list"),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 158.dp)
+                    ) {
                     if (!hasContactsPerm) {
                         item(key = "sync_contacts_prompt", contentType = "sync_prompt") {
                             Row(
@@ -1561,6 +1599,7 @@ private fun GoogleContactsTabContent(
                         }
                     }
                 }
+                }
 
                 if (contactsUiState.railLabels.isNotEmpty()) {
                     CompactAlphabetFastScroller(
@@ -1568,7 +1607,8 @@ private fun GoogleContactsTabContent(
                         railStartIndexMap = contactsUiState.railStartIndexMap,
                         headerOffset = staticTopOffset,
                         onJumpToIndex = { targetIndex ->
-                            coroutineScope.launch { listState.scrollToItem(targetIndex) }
+                            scrollJumpJob?.cancel()
+                            scrollJumpJob = coroutineScope.launch { listState.scrollToItem(targetIndex) }
                         },
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
@@ -1754,12 +1794,8 @@ private fun GoogleContactsTabContent(
 private fun ContactsSectionHeaderRow(label: String) {
     Text(
         text = label,
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Normal,
-        color = Color(0xFF141619),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 34.dp, top = 10.dp, bottom = 6.dp)
+        style = ContactSectionHeaderStyle,
+        modifier = ContactsSectionHeaderModifier
     )
 }
 
@@ -1768,14 +1804,14 @@ private fun ContactsListEntryRow(
     entry: ContactsListItem.ContactRow,
     onOpenContactDetails: (ContactEntity) -> Unit
 ) {
-    val onRowClick = remember(entry.contact, onOpenContactDetails) {
-        { onOpenContactDetails(entry.contact) }
+    val currentContact by rememberUpdatedState(entry.contact)
+    val onRowClick = remember(onOpenContactDetails) {
+        { onOpenContactDetails(currentContact) }
     }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = ContactRowModifierBase
             .clickable(onClick = onRowClick)
-            .padding(start = 20.dp, end = 34.dp, top = 9.dp, bottom = 9.dp)
+            .padding(start = 20.dp, end = 34.dp)
             .testTag("contact_row_${entry.contact.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1788,12 +1824,10 @@ private fun ContactsListEntryRow(
             colorIndex = entry.colorIndex,
             precomputedInitial = entry.avatarInitial
         )
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = ContactAvatarGap)
         Text(
             text = entry.contact.name,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Normal,
-            color = Color(0xFF141619),
+            style = ContactRowNameStyle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -1928,12 +1962,16 @@ private fun SpeedDialHubContent(
     val assignedSpeedDials = remember(contacts) {
         contacts.filter { it.speedDialDigit != null }.sortedBy { it.speedDialDigit }
     }
+    val speedListState = rememberLookaheadLazyListState(lookaheadCount = 3)
     LazyColumn(
-        modifier = modifier.fillMaxWidth(),
+        state = speedListState,
+        modifier = modifier
+            .fillMaxWidth()
+            .clipToBounds(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "sd_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1959,7 +1997,7 @@ private fun SpeedDialHubContent(
         }
 
         if (!isDefaultDialer) {
-            item {
+            item(key = "sd_default_dialer", contentType = "banner") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.White,
@@ -1991,7 +2029,7 @@ private fun SpeedDialHubContent(
         }
 
         if (!isCallScreeningActive) {
-            item {
+            item(key = "sd_call_screening", contentType = "banner") {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color.White,
@@ -2022,7 +2060,7 @@ private fun SpeedDialHubContent(
             }
         }
 
-        item {
+        item(key = "sd_live_translator", contentType = "feature_card") {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = DialerGreenContainer,
@@ -2066,7 +2104,7 @@ private fun SpeedDialHubContent(
             }
         }
 
-        item {
+        item(key = "sd_noise_lab", contentType = "feature_card") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.White,
@@ -2108,7 +2146,7 @@ private fun SpeedDialHubContent(
         }
 
         if (recordings.isNotEmpty()) {
-            item {
+            item(key = "sd_recordings_header", contentType = "section_header") {
                 Text(
                     text = "Call Recordings (${recordings.size})",
                     style = MaterialTheme.typography.titleMedium,
@@ -2165,7 +2203,7 @@ private fun SpeedDialHubContent(
             }
         }
 
-        item {
+        item(key = "sd_slots_header", contentType = "section_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically

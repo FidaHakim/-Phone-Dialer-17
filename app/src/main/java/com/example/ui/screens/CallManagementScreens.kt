@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -867,11 +868,18 @@ fun CallerIdDisplayScreen(
     onRequestDefaultDialer: () -> Unit,
     canUseFullScreenIntent: Boolean = true,
     hasNotificationsPermission: Boolean = true,
+    isIncomingChannelHealthy: Boolean = true,
+    canDrawOverlays: Boolean = false,
+    isIgnoringBatteryOpt: Boolean = true,
     isTranssionDevice: Boolean = false,
     onOpenFullScreenSettings: () -> Unit = {},
-    onOpenLockscreenPermissions: () -> Unit = {}
+    onOpenOverlaySettings: () -> Unit = {},
+    onOpenBatterySettings: () -> Unit = {},
+    onOpenLockscreenPermissions: () -> Unit = {},
+    onOpenAutostartSettings: () -> Unit = {}
 ) {
-    val lockscreenReady = canUseFullScreenIntent && hasNotificationsPermission
+    val lockscreenReady = canUseFullScreenIntent && hasNotificationsPermission && isIncomingChannelHealthy
+    val wakeReady = lockscreenReady && (canDrawOverlays || !isTranssionDevice)
 
     Scaffold(
         containerColor = Color.White,
@@ -984,8 +992,8 @@ fun CallerIdDisplayScreen(
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = if (lockscreenReady) DialerGreenContainer.copy(alpha = 0.35f) else DialerSurfaceVariant,
-                border = BorderStroke(1.dp, if (lockscreenReady) DialerGreen else DialerDivider),
+                color = if (wakeReady) DialerGreenContainer.copy(alpha = 0.35f) else DialerSurfaceVariant,
+                border = BorderStroke(1.dp, if (wakeReady) DialerGreen else DialerDivider),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("lockscreen_readiness_card")
@@ -993,14 +1001,14 @@ fun CallerIdDisplayScreen(
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = if (lockscreenReady) Icons.Filled.CheckCircle else Icons.Filled.LockOpen,
+                            imageVector = if (wakeReady) Icons.Filled.CheckCircle else Icons.Filled.LockOpen,
                             contentDescription = null,
-                            tint = if (lockscreenReady) DialerGreenDark else DialerTextSecondary
+                            tint = if (wakeReady) DialerGreenDark else DialerTextSecondary
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (lockscreenReady) {
+                                text = if (wakeReady) {
                                     "Lockscreen Full-Screen Ready"
                                 } else {
                                     "Enable Lockscreen Full-Screen Display"
@@ -1017,12 +1025,18 @@ fun CallerIdDisplayScreen(
                                     if (!hasNotificationsPermission) {
                                         append("Notification permission is off. ")
                                     }
+                                    if (!isIncomingChannelHealthy) {
+                                        append("Incoming call channel is muted or lowered — set it to Urgent/High. ")
+                                    }
+                                    if (!canDrawOverlays) {
+                                        append("Allow \"Display over other apps\" so incoming calls turn on the screen and open full-screen directly on Android 13. ")
+                                    }
                                     if (isTranssionDevice) {
-                                        append("On Infinix / XOS, also allow \"Display on Lock Screen\" and \"Background Pop-up\" in App Permissions.")
-                                    } else if (lockscreenReady) {
+                                        append("On Infinix Hot 30 (XOS 13), also enable \"Display on Lock Screen\", \"Background Pop-up\", and Auto-start.")
+                                    } else if (!isIgnoringBatteryOpt) {
+                                        append("Set Battery to Unrestricted so background calls wake reliably.")
+                                    } else if (wakeReady) {
                                         append("Incoming calls wake your screen directly in fullscreen when locked.")
-                                    } else {
-                                        append("Grant Full-Screen Intent & Notifications so incoming calls show immediately on lockscreen.")
                                     }
                                 }.trim(),
                                 fontSize = 12.sp,
@@ -1032,42 +1046,100 @@ fun CallerIdDisplayScreen(
                         }
                     }
 
-                    if (!lockscreenReady || isTranssionDevice) {
+                    if (!lockscreenReady || !canDrawOverlays || !isIgnoringBatteryOpt || isTranssionDevice) {
                         Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (!lockscreenReady) {
-                                OutlinedButton(
-                                    onClick = onOpenFullScreenSettings,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("allow_fullscreen_intent_button")
-                                ) {
-                                    Text(
-                                        text = "Allow Full Screen",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                        if (!lockscreenReady || isTranssionDevice) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!lockscreenReady) {
+                                    OutlinedButton(
+                                        onClick = onOpenFullScreenSettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("allow_fullscreen_intent_button")
+                                    ) {
+                                        Text(
+                                            text = "Allow Full Screen",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (isTranssionDevice || !lockscreenReady) {
+                                    OutlinedButton(
+                                        onClick = onOpenLockscreenPermissions,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("infinix_lockscreen_permissions_button")
+                                    ) {
+                                        Text(
+                                            text = if (isTranssionDevice) "Infinix Permissions" else "App Permissions",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
-                            if (isTranssionDevice || !lockscreenReady) {
-                                OutlinedButton(
-                                    onClick = onOpenLockscreenPermissions,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("infinix_lockscreen_permissions_button")
-                                ) {
-                                    Text(
-                                        text = if (isTranssionDevice) "Infinix Permissions" else "App Permissions",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                        }
+
+                        if (!canDrawOverlays || !isIgnoringBatteryOpt || isTranssionDevice) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (!canDrawOverlays) {
+                                    OutlinedButton(
+                                        onClick = onOpenOverlaySettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("allow_overlay_wake_button")
+                                    ) {
+                                        Text(
+                                            text = "Display Over Apps",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (isTranssionDevice) {
+                                    OutlinedButton(
+                                        onClick = onOpenAutostartSettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("infinix_autostart_button")
+                                    ) {
+                                        Text(
+                                            text = "Auto-start",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                } else if (!isIgnoringBatteryOpt) {
+                                    OutlinedButton(
+                                        onClick = onOpenBatterySettings,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("allow_unrestricted_battery_button")
+                                    ) {
+                                        Text(
+                                            text = "Battery Unrestricted",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1389,7 +1461,7 @@ fun AccessibilityScreen(
             item {
                 SettingsToggleRow(
                     title = stringResource(R.string.ai_noise_reduction),
-                    subtitle = "Pure software DSP cuts vehicle, fan & hum noise without echo or karaoke filters.",
+                    subtitle = "Offline 24-band Neural AI + MMSE-LSA cuts wind, traffic, crowd & hum cleanly without internet.",
                     checked = settings.aiNoiseReduction,
                     testTag = "switch_ai_noise_reduction",
                     onCheckedChange = { enabled ->
@@ -1431,13 +1503,13 @@ fun AccessibilityScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Pure Voice Software Filtering",
+                                    text = "Pure Voice · Offline Neural AI",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 15.sp,
                                     color = DialerTextPrimary
                                 )
                                 Text(
-                                    text = "Clean voice only · Cuts vehicle, fan & hum (No echo/karaoke FX)",
+                                    text = "24-Band Bark GRU + Pitch Comb · Cuts wind, traffic, crowd & clatter",
                                     fontSize = 12.sp,
                                     color = DialerGreenDark,
                                     fontWeight = FontWeight.Medium
@@ -1466,6 +1538,7 @@ fun AccessibilityScreen(
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { onSelectNoiseLevel(level) }
                                         .testTag("noise_preset_${level.name.lowercase()}")

@@ -72,7 +72,9 @@ data class DialerSettingsState(
     val posterColorIndex: Int = 0,
     val posterGradientIndex: Int = 0,
     val posterPhotoUri: String = "",
-    val posterBlurEnabled: Boolean = true
+    val posterBlurEnabled: Boolean = true,
+    val myPhoneNumber: String = "",
+    val translationPairCode: String = ""
 )
 
 class DialerSettingsStore(private val context: Context) {
@@ -122,6 +124,8 @@ class DialerSettingsStore(private val context: Context) {
         val POSTER_GRADIENT_INDEX = intPreferencesKey("poster_gradient_index")
         val POSTER_PHOTO_URI = stringPreferencesKey("poster_photo_uri")
         val POSTER_BLUR_ENABLED = booleanPreferencesKey("poster_blur_enabled")
+        val MY_PHONE_NUMBER = stringPreferencesKey("my_phone_number")
+        val TRANSLATION_PAIR_CODE = stringPreferencesKey("translation_pair_code")
     }
 
     val settingsFlow: Flow<DialerSettingsState> = context.dialerDataStore.data.map { prefs ->
@@ -179,7 +183,9 @@ class DialerSettingsStore(private val context: Context) {
             posterColorIndex = prefs[Keys.POSTER_COLOR_INDEX] ?: 0,
             posterGradientIndex = prefs[Keys.POSTER_GRADIENT_INDEX] ?: 0,
             posterPhotoUri = prefs[Keys.POSTER_PHOTO_URI] ?: "",
-            posterBlurEnabled = prefs[Keys.POSTER_BLUR_ENABLED] ?: true
+            posterBlurEnabled = prefs[Keys.POSTER_BLUR_ENABLED] ?: true,
+            myPhoneNumber = prefs[Keys.MY_PHONE_NUMBER] ?: "",
+            translationPairCode = prefs[Keys.TRANSLATION_PAIR_CODE] ?: ""
         )
     }
 
@@ -259,6 +265,13 @@ class DialerSettingsStore(private val context: Context) {
         context.dialerDataStore.edit {
             it[Keys.TRANSLATOR_OTHER_LANG] = otherPersonLang
             it[Keys.TRANSLATOR_MY_LANG] = myLang
+        }
+    }
+
+    suspend fun updateTranslationSyncIdentity(myPhoneNumber: String, pairCode: String) {
+        context.dialerDataStore.edit {
+            it[Keys.MY_PHONE_NUMBER] = myPhoneNumber.trim()
+            it[Keys.TRANSLATION_PAIR_CODE] = pairCode.trim()
         }
     }
 

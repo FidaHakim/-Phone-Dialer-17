@@ -151,9 +151,7 @@ private object ContactPosterBitmapCache {
         cache?.let { return it }
         return synchronized(this) {
             cache ?: run {
-                val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                val maxHeapMb = Runtime.getRuntime().maxMemory() / (1024L * 1024L)
-                val maxKb = if (am?.isLowRamDevice == true || maxHeapMb <= 256L) 1536 else 3072
+                val maxKb = if (ContactPhotoCache.isLowEndRamDevice(context)) 768 else 3072
                 object : LruCache<String, CachedPosterBitmap>(maxKb) {
                     override fun sizeOf(key: String, value: CachedPosterBitmap): Int = value.kb
                 }.also { cache = it }

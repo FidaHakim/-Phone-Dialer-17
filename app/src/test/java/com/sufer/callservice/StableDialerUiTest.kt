@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -826,12 +827,20 @@ class StableDialerUiTest {
     }
 
     @Test
-    fun contactInfoScreen_rendersFiveCircularActionsAndLocalCallSection() {
+    fun contactInfoScreen_rendersFiveCircularActionsAndRegisteredDeviceBelowContactInfo() {
         val sampleContact = ContactEntity(
             id = 42L,
             name = "Ammu 2",
             phoneNumber = "+15550192",
             label = "Mobile"
+        )
+        val matchedPeer = com.example.localcall.LocalPeerDevice(
+            peerId = "peer_ammu2",
+            displayName = "Infinix HOT 30",
+            transport = com.example.localcall.LocalCallTransport.WIFI_LAN,
+            hostAddress = "192.168.1.42",
+            port = com.example.localcall.LocalCallEngine.WIFI_FIXED_TCP_PORT,
+            phoneHash = com.example.localcall.LocalPeerIdentity.hashPhoneDigits("+15550192")
         )
         composeRule.setContent {
             AiDialerTheme {
@@ -842,6 +851,8 @@ class StableDialerUiTest {
                     defaultSimSlot = 1,
                     activeSimCount = 1,
                     whatsappEnhancement = true,
+                    registeredPeers = listOf(matchedPeer),
+                    selfPhoneNumber = "+15550100",
                     onBack = {},
                     onCall = { _, _, _ -> },
                     onMessage = {},
@@ -870,6 +881,11 @@ class StableDialerUiTest {
         composeRule.onNodeWithTag("contact_info_local_call_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("contact_info_email_pill").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("contact_info_registered_device_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("contact_info_registered_device_name", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Infinix HOT 30").assertIsDisplayed()
+        composeRule.onNodeWithText("Sufer ID", substring = true, ignoreCase = true).assertDoesNotExist()
+
         composeRule.onNodeWithTag("contact_info_settings_shortcut").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("contact_info_local_call_row").assertIsDisplayed()
@@ -877,6 +893,7 @@ class StableDialerUiTest {
         composeRule.onNodeWithTag("contact_info_local_call_pill").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Local Call (Ammu 2)").assertIsDisplayed()
+        composeRule.onNodeWithText("Sufer ID", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithText("Close").performClick()
     }
 

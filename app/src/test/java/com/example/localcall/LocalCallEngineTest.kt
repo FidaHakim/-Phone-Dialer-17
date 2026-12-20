@@ -112,6 +112,9 @@ class LocalCallEngineTest {
             val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
             val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
 
+            caller.setSelfPhoneNumber("+15550111")
+            receiver.setSelfPhoneNumber("+15550192")
+
             assertTrue(
                 receiver.attachConnectedSocket(
                     callId = "rx1",
@@ -274,6 +277,9 @@ class LocalCallEngineTest {
             val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
             val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
 
+            caller.setSelfPhoneNumber("+15550111")
+            receiver.setSelfPhoneNumber("+15550192")
+
             assertTrue(
                 receiver.attachConnectedSocket(
                     callId = "vrx1",
@@ -367,10 +373,11 @@ class LocalCallEngineTest {
         app.getSharedPreferences(LocalCallIpc.PEERS_PREFS_NAME, android.content.Context.MODE_PRIVATE)
             .edit().clear().commit()
 
+        val expectedHash = LocalPeerIdentity.hashPhoneDigits("+91 9876543210")
         val firstEngine = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false))
         assertFalse(
             firstEngine.handleDiscoveryMessage(
-                "SUFER_PONG|peer_oppo|Oppo A78|${LocalCallEngine.WIFI_FIXED_TCP_PORT}",
+                "SUFER_PONG|peer_oppo|Oppo A78|${LocalCallEngine.WIFI_FIXED_TCP_PORT}|$expectedHash",
                 "192.168.1.77"
             )
         )
@@ -383,6 +390,11 @@ class LocalCallEngineTest {
             assertEquals("192.168.1.77", loaded.first().hostAddress)
             assertEquals(LocalCallEngine.WIFI_FIXED_TCP_PORT, loaded.first().port)
             assertEquals("Oppo A78", loaded.first().displayName)
+            assertEquals(expectedHash, loaded.first().phoneHash)
+            assertEquals(
+                "Oppo A78",
+                LocalPeerIdentity.getRegisteredDeviceForNumber(app, "9876543210")?.deviceName
+            )
         } finally {
             secondEngine.release()
         }
@@ -423,5 +435,57 @@ class LocalCallEngineTest {
         assertEquals(com.example.ui.CallSessionActivity::class.java.name, launch.component?.className)
         assertTrue(launch.component?.className != com.example.MainActivity::class.java.name)
         assertTrue(shadowApp != null)
+    }
+
+    @Test
+    fun wrongPhoneNumberHandshake_isRejectedWithoutRinging() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val caller = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        val receiver = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        caller.setSelfPhoneNumber("+15550111")
+        receiver.setSelfPhoneNumber("+15550199")
+
+        val ringLatch = java.util.concurrent.CountDownLatch(1)
+        receiver.onIncomingLocalRing = { ringLatch.countDown() }
+
+        val serverSocket = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val acceptFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit<java.net.Socket> {
+                serverSocket.accept()
+            }
+            val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
+            val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
+
+            receiver.attachConnectedSocket(
+                callId = "rx_wrong",
+                transport = LocalCallTransport.WIFI_LAN,
+                tcpSocket = acceptedSocket,
+                btSocket = null,
+                peerName = "Stranger",
+                phoneNumber = "127.0.0.1",
+                outgoing = false
+            )
+            caller.attachConnectedSocket(
+                callId = "tx_wrong",
+                transport = LocalCallTransport.WIFI_LAN,
+                tcpSocket = clientSocket,
+                btSocket = null,
+                peerName = "Wrong Target",
+                phoneNumber = "+15550192",
+                outgoing = true
+            )
+
+            assertFalse("Receiver must NOT ring for wrong phone number", ringLatch.await(800, java.util.concurrent.TimeUnit.MILLISECONDS))
+            val deadline = System.currentTimeMillis() + 1500L
+            while (System.currentTimeMillis() < deadline && (receiver.session.value != null || caller.session.value != null)) {
+                Thread.sleep(25L)
+            }
+            assertEquals(null, receiver.session.value)
+            assertEquals(null, caller.session.value)
+        } finally {
+            runCatching { serverSocket.close() }
+            caller.release()
+            receiver.release()
+        }
     }
 }
