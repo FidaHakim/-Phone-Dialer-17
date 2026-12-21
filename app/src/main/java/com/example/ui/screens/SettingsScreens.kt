@@ -80,7 +80,8 @@ fun SettingsScreen(
     onNavigateAdvanced: () -> Unit,
     onNavigateCarrierFeatures: () -> Unit,
     onNavigateAbout: () -> Unit = {},
-    onNavigateAiFeatures: () -> Unit = {}
+    onNavigateAiFeatures: () -> Unit = {},
+    registeredSimNumbers: List<com.example.localcall.RegisteredSimNumber> = emptyList()
 ) {
     Scaffold(
         containerColor = Color.White,
@@ -167,8 +168,20 @@ fun SettingsScreen(
                 )
             }
             item(key = "nav_sim", contentType = "nav") {
+                val simSubtitle = if (registeredSimNumbers.isNotEmpty()) {
+                    "Registered: " + registeredSimNumbers.joinToString(" · ") { it.phoneNumber }
+                } else {
+                    null
+                }
+                val simTrailing = when {
+                    registeredSimNumbers.size >= 2 -> "${registeredSimNumbers.size} SIMs"
+                    registeredSimNumbers.size == 1 -> "Registered"
+                    else -> null
+                }
                 SettingsNavigationRow(
                     title = "SIM & Network Settings",
+                    subtitle = simSubtitle,
+                    trailingValue = simTrailing,
                     testTag = "nav_settings_sim_network",
                     onClick = onNavigateSimNetwork
                 )
@@ -338,14 +351,39 @@ fun SimNetworkSettingsScreen(
     onBack: () -> Unit,
     onSelectDefaultSim: (Int) -> Unit,
     onToggleSetting: (String, Boolean) -> Unit,
-    onSaveSelfPhoneNumber: ((String) -> Unit)? = null
+    onSaveSelfPhoneNumber: ((String) -> Unit)? = null,
+    registeredSimNumbers: List<com.example.localcall.RegisteredSimNumber> = emptyList(),
+    onRefreshRegisteredSims: (() -> Unit)? = null
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val simSlots = remember { com.example.telecom.TelecomCallBridge.getSimLabels(context) }
-    val initialSelfPhone = remember(settings.myPhoneNumber) {
-        settings.myPhoneNumber.ifBlank {
-            com.example.localcall.LocalPeerIdentity.getSelfPhoneNumber(context)
+    var refreshTick by remember { mutableStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        onRefreshRegisteredSims?.invoke()
+    }
+    val displayedRegisteredSims = remember(registeredSimNumbers, refreshTick, settings.myPhoneNumber) {
+        registeredSimNumbers.ifEmpty {
+            com.example.localcall.LocalPeerIdentity.autoRegisterDeviceSimNumbers(
+                context = context,
+                manualOverride = settings.myPhoneNumber
+            )
         }
+    }
+    val simPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        com.example.localcall.LocalPeerIdentity.autoRegisterDeviceSimNumbers(context, settings.myPhoneNumber)
+        refreshTick++
+        onRefreshRegisteredSims?.invoke()
+    }
+    val initialSelfPhone = remember(settings.myPhoneNumber, displayedRegisteredSims) {
+        val manual = settings.myPhoneNumber.trim()
+        val alreadyAutoSim = manual.isNotBlank() && displayedRegisteredSims.any {
+            !it.isManualFallback &&
+                com.example.localcall.LocalPeerIdentity.normalizePhoneDigits(it.phoneNumber) ==
+                com.example.localcall.LocalPeerIdentity.normalizePhoneDigits(manual)
+        }
+        if (alreadyAutoSim) "" else manual
     }
     var selfNumberInput by remember(initialSelfPhone) { mutableStateOf(initialSelfPhone) }
     val isSelfNumberValid = com.example.localcall.LocalPeerIdentity.hashPhoneDigits(selfNumberInput).isNotEmpty()
@@ -363,7 +401,8 @@ fun SimNetworkSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item(key = "sim_header") {
                 Text(
@@ -403,6 +442,134 @@ fun SimNetworkSettingsScreen(
             item(key = "sim_local_id_div") {
                 HorizontalDivider(color = DialerDivider, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
             }
+            item(key = "sim_registered_list") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .testTag("sim_registered_numbers_card"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Registered SIM Numbers",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = DialerTextPrimary
+                            )
+                            Text(
+                                text = "Automatically registered from your active SIMs so contacts can direct-call this phone without manual setup.",
+                                fontSize = 12.5.sp,
+                                color = DialerTextSecondary
+                            )
+                        }
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                val perms = buildList {
+                                    add(android.Manifest.permission.READ_PHONE_STATE)
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                                        add(android.Manifest.permission.READ_PHONE_NUMBERS)
+                                    }
+                                }.toTypedArray()
+                                simPermLauncher.launch(perms)
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("sim_auto_detect_btn")
+                        ) {
+                            Text("Sync SIMs", color = DialerGreenDark, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (displayedRegisteredSims.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF6F8F6),
+                            border = BorderStroke(1.dp, DialerDivider),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "No SIM number auto-detected yet",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DialerTextPrimary
+                                )
+                                Text(
+                                    text = "Tap Sync SIMs to read SIM 1 & SIM 2 automatically, or enter a number below if your carrier hides SIM MSISDN.",
+                                    fontSize = 12.5.sp,
+                                    color = DialerTextSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        displayedRegisteredSims.forEach { sim ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = DialerGreenContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, DialerGreen.copy(alpha = 0.25f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sim_registered_number_${sim.slot}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(DialerGreen)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (sim.isManualFallback) "SAVED" else "SIM ${sim.slot}",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sim.phoneNumber,
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DialerTextPrimary
+                                        )
+                                        Text(
+                                            text = if (sim.isManualFallback) {
+                                                "${sim.carrierName} · Saved for direct calls"
+                                            } else {
+                                                "${sim.carrierName} · Auto-registered"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = DialerTextSecondary
+                                        )
+                                    }
+                                    Text(
+                                        text = "Active",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DialerGreenDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             item(key = "sim_local_call_number") {
                 Column(
                     modifier = Modifier
@@ -411,13 +578,13 @@ fun SimNetworkSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Local Call Phone Number",
-                        fontSize = 15.sp,
+                        text = "Backup / Manual Number",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = DialerTextPrimary
                     )
                     Text(
-                        text = "Your phone number is used to identify this device for private Wi-Fi Local Calls and show your device name to contacts.",
+                        text = "Optional if your SIM card does not store its own number on the chip.",
                         fontSize = 12.5.sp,
                         color = DialerTextSecondary
                     )
@@ -435,6 +602,7 @@ fun SimNetworkSettingsScreen(
                         onClick = {
                             if (isSelfNumberValid) {
                                 com.example.localcall.LocalPeerIdentity.saveSelfPhoneNumber(context, selfNumberInput.trim())
+                                refreshTick++
                                 onSaveSelfPhoneNumber?.invoke(selfNumberInput.trim())
                             }
                         },

@@ -332,6 +332,7 @@ fun MainDialerScreen(
     unknownAnalysisState: UnknownIdAnalysisState,
     identifiedCallers: Map<String, CallerRiskAnalysis> = emptyMap(),
     activeSimCount: Int = 1,
+    registeredSimNumbers: List<com.example.localcall.RegisteredSimNumber> = emptyList(),
     onSelectTab: (MainTab) -> Unit,
     onSelectRecentsFilter: (RecentsFilter) -> Unit,
     onToggleDialpad: () -> Unit,
@@ -619,6 +620,7 @@ fun MainDialerScreen(
                     contactsUiState = contactsUiState,
                     searchQuery = searchQuery,
                     hasContactsPerm = hasContactsPerm,
+                    registeredSimNumbers = registeredSimNumbers,
                     onUpdateSearchQuery = onUpdateSearchQuery,
                     onOpenSettings = onOpenSettings,
                     onOpenTranslator = onOpenTranslator,
@@ -1280,6 +1282,7 @@ private fun GoogleContactsTabContent(
     contactsUiState: ContactsTabUiState,
     searchQuery: String,
     hasContactsPerm: Boolean,
+    registeredSimNumbers: List<com.example.localcall.RegisteredSimNumber> = emptyList(),
     onUpdateSearchQuery: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTranslator: () -> Unit,
@@ -1501,23 +1504,37 @@ private fun GoogleContactsTabContent(
                                 modifier = Modifier
                                     .size(42.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFD5D7DC)),
+                                    .background(if (registeredSimNumbers.isNotEmpty()) DialerGreenContainer else Color(0xFFD5D7DC)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Person,
                                     contentDescription = "My Profile",
-                                    tint = Color.White,
+                                    tint = if (registeredSimNumbers.isNotEmpty()) DialerGreenDark else Color.White,
                                     modifier = Modifier.size(25.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(16.dp))
-                            Text(
-                                text = "My Profile",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = Color(0xFF141619)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "My Profile",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Color(0xFF141619)
+                                )
+                                if (registeredSimNumbers.isNotEmpty()) {
+                                    Text(
+                                        text = "Registered: " + registeredSimNumbers.joinToString(" · ") { sim ->
+                                            if (sim.isManualFallback) sim.phoneNumber else "SIM ${sim.slot}: ${sim.phoneNumber}"
+                                        },
+                                        fontSize = 12.5.sp,
+                                        color = DialerGreenDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("contacts_my_profile_registered_numbers")
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1647,6 +1664,39 @@ private fun GoogleContactsTabContent(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (registeredSimNumbers.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DialerGreenContainer.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("my_profile_registered_sims_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Registered Device Number(s)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DialerGreenDark
+                                )
+                                registeredSimNumbers.forEach { sim ->
+                                    Text(
+                                        text = if (sim.isManualFallback) {
+                                            "${sim.phoneNumber} (${sim.carrierName})"
+                                        } else {
+                                            "SIM ${sim.slot} · ${sim.carrierName}: ${sim.phoneNumber}"
+                                        },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF141619)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Color(0xFFF5F6F8),

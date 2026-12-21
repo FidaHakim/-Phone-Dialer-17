@@ -386,22 +386,14 @@ class LiveTranslationSyncBridge {
         }
 
         @SuppressLint("MissingPermission", "HardwareIds")
+        fun resolveAllLocalSimNumbers(context: Context): List<String> {
+            return com.example.localcall.LocalPeerIdentity.detectDeviceSimNumbers(context)
+                .map { it.phoneNumber }
+        }
+
+        @SuppressLint("MissingPermission", "HardwareIds")
         fun resolveLocalSimNumber(context: Context): String {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runCatching {
-                    val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-                    val subs = sm?.activeSubscriptionInfoList.orEmpty()
-                    for (sub in subs) {
-                        val num = sm?.getPhoneNumber(sub.subscriptionId).orEmpty().trim()
-                        if (normalizeDigitsForPairing(num).length >= 7) return num
-                    }
-                }
-            }
-            return runCatching {
-                val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-                val line = tm?.line1Number.orEmpty().trim()
-                if (normalizeDigitsForPairing(line).length >= 7) line else ""
-            }.getOrDefault("")
+            return resolveAllLocalSimNumbers(context).firstOrNull().orEmpty()
         }
     }
 }

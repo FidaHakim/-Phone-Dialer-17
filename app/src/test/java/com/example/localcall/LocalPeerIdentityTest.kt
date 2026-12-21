@@ -144,4 +144,60 @@ class LocalPeerIdentityTest {
         LocalPeerIdentity.clearBoundDeviceForContact(context, "5552345678", "Ammu 2")
         assertNull(LocalPeerIdentity.getRegisteredDeviceForNumber(context, "5552345678", "Ammu 2"))
     }
+
+    @Test
+    fun dualSimAutoRegistration_mergesBothSimsAndMatchesEitherSim() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+
+        val sim1 = RegisteredSimNumber(
+            slot = 1,
+            carrierName = "Jio",
+            phoneNumber = "+91 9876543210",
+            phoneHash = LocalPeerIdentity.hashPhoneDigits("+91 9876543210")
+        )
+        val sim2 = RegisteredSimNumber(
+            slot = 2,
+            carrierName = "Airtel",
+            phoneNumber = "+91 9123456780",
+            phoneHash = LocalPeerIdentity.hashPhoneDigits("+91 9123456780")
+        )
+        val registered = LocalPeerIdentity.mergeAndPersistRegisteredNumbers(
+            context = context,
+            detectedSims = listOf(sim1, sim2)
+        )
+        assertEquals(2, registered.size)
+        assertEquals(2, LocalPeerIdentity.getSelfPhoneNumbers(context).size)
+        assertEquals(2, LocalPeerIdentity.getSelfPhoneHashes(context).size)
+
+        val storedSims = LocalPeerIdentity.getRegisteredSimNumbers(context)
+        assertEquals("Jio", storedSims[0].carrierName)
+        assertEquals("Airtel", storedSims[1].carrierName)
+
+        // Incoming invite addressed to SIM 1 OR SIM 2 must be accepted; unrelated rejected
+        val hashes = LocalPeerIdentity.getSelfPhoneHashes(context)
+        assertTrue(LocalPeerIdentity.isInviteAddressedToMe(sim1.phoneHash, hashes))
+        assertTrue(LocalPeerIdentity.isInviteAddressedToMe(sim2.phoneHash, hashes))
+        assertFalse(LocalPeerIdentity.isInviteAddressedToMe(LocalPeerIdentity.hashPhoneDigits("9999900000"), hashes))
+
+        // Peer broadcasting comma-joined dual-SIM hash resolves against either SIM
+        val dualSimPeer = LocalPeerDevice(
+            peerId = "peer_dual",
+            displayName = "Infinix HOT 30",
+            transport = LocalCallTransport.WIFI_LAN,
+            hostAddress = "192.168.1.30",
+            port = LocalCallEngine.WIFI_FIXED_TCP_PORT,
+            phoneHash = "${sim1.phoneHash},${sim2.phoneHash}"
+        )
+        assertTrue(LocalPeerIdentity.matchesTargetPeer(dualSimPeer, sim1.phoneHash))
+        assertTrue(LocalPeerIdentity.matchesTargetPeer(dualSimPeer, sim2.phoneHash))
+        assertFalse(LocalPeerIdentity.matchesTargetPeer(dualSimPeer, LocalPeerIdentity.hashPhoneDigits("9999900000")))
+
+        val resolvedFromSim2 = LocalPeerIdentity.getRegisteredDeviceForNumber(
+            context = context,
+            phoneNumber = "09123456780",
+            livePeers = listOf(dualSimPeer)
+        )
+        assertEquals("Infinix HOT 30", resolvedFromSim2?.deviceName)
+    }
 }

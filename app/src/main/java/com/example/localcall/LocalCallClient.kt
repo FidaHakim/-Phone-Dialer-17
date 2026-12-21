@@ -168,8 +168,8 @@ class LocalCallClient(private val context: Context) {
             action = LocalCallIpc.ACTION_START_LISTENER
         }
         if (keepBackgroundAlive) {
-            runCatching { ContextCompat.startForegroundService(appContext, intent) }
-                .onFailure { runCatching { appContext.startService(intent) } }
+            runCatching { appContext.startService(intent) }
+            LocalCallKeepAliveJobService.schedulePeriodicKeepAlive(appContext)
         }
         ensureBound()
         sendCommand(LocalCallIpc.MSG_START_PASSIVE)
@@ -179,6 +179,7 @@ class LocalCallClient(private val context: Context) {
         if (enabled) {
             startPassiveListeners(keepBackgroundAlive = true)
         } else {
+            LocalCallKeepAliveJobService.cancelAll(appContext)
             val stopIntent = Intent(appContext, LocalCallListenerService::class.java).apply {
                 action = LocalCallIpc.ACTION_STOP_LISTENER
             }
@@ -242,6 +243,18 @@ class LocalCallClient(private val context: Context) {
         sendCommand(
             LocalCallIpc.MSG_SET_SELF_PHONE_NUMBER,
             Bundle().apply { putString(LocalCallIpc.KEY_PHONE_NUMBER, phoneNumber) }
+        )
+    }
+
+    fun setSelfPhoneNumbers(phoneNumbers: List<String>) {
+        val clean = phoneNumbers.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (clean.isEmpty()) return
+        sendCommand(
+            LocalCallIpc.MSG_SET_SELF_PHONE_NUMBER,
+            Bundle().apply {
+                putString(LocalCallIpc.KEY_PHONE_NUMBER, clean.first())
+                putStringArrayList(LocalCallIpc.KEY_PHONE_NUMBERS, ArrayList(clean))
+            }
         )
     }
 

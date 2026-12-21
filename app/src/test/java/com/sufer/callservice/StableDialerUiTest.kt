@@ -1103,4 +1103,42 @@ class StableDialerUiTest {
         composeRule.onNodeWithTag("fab_add_contact").assertIsDisplayed()
         composeRule.onNodeWithText("Z").assertIsDisplayed()
     }
+
+    @Test
+    fun simNetworkSettings_showsAutoRegisteredDualSimNumbers() {
+        val registeredSims = listOf(
+            com.example.localcall.RegisteredSimNumber(
+                slot = 1,
+                carrierName = "Jio",
+                phoneNumber = "+91 9876543210",
+                phoneHash = com.example.localcall.LocalPeerIdentity.hashPhoneDigits("+91 9876543210")
+            ),
+            com.example.localcall.RegisteredSimNumber(
+                slot = 2,
+                carrierName = "Airtel",
+                phoneNumber = "+91 9123456780",
+                phoneHash = com.example.localcall.LocalPeerIdentity.hashPhoneDigits("+91 9123456780")
+            )
+        )
+        composeRule.setContent {
+            AiDialerTheme {
+                com.example.ui.screens.SimNetworkSettingsScreen(
+                    settings = DialerSettingsState(),
+                    onBack = {},
+                    onSelectDefaultSim = {},
+                    onToggleSetting = { _, _ -> },
+                    onSaveSelfPhoneNumber = {},
+                    registeredSimNumbers = registeredSims,
+                    onRefreshRegisteredSims = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_registered_numbers_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_registered_number_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_registered_number_2").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("+91 9876543210").assertIsDisplayed()
+        composeRule.onNodeWithText("+91 9123456780").assertIsDisplayed()
+    }
 }

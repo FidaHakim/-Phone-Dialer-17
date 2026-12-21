@@ -215,6 +215,8 @@ object LockscreenDialerHelper {
                             "com.transsion.phonemaster",
                             "com.cyin.himgr.autostart.AutoStartActivity"
                         )
+                        putExtra("packageName", pkg)
+                        putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
                     }
                 )
                 add(
@@ -223,6 +225,28 @@ object LockscreenDialerHelper {
                             "com.transsion.phonemaster",
                             "com.transsion.phonemaster.autostart.AutoStartActivity"
                         )
+                        putExtra("packageName", pkg)
+                        putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
+                    }
+                )
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.phonemaster",
+                            "com.cyin.himgr.applicationmanager.AutoStartActivity"
+                        )
+                        putExtra("packageName", pkg)
+                        putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
+                    }
+                )
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.powercenter",
+                            "com.transsion.powercenter.autostart.AutoStartActivity"
+                        )
+                        putExtra("packageName", pkg)
+                        putExtra(Intent.EXTRA_PACKAGE_NAME, pkg)
                     }
                 )
                 add(
@@ -230,6 +254,14 @@ object LockscreenDialerHelper {
                         component = ComponentName(
                             "com.transsion.phonemaster",
                             "com.transsion.phonemaster.main.MainActivity"
+                        )
+                    }
+                )
+                add(
+                    Intent().apply {
+                        component = ComponentName(
+                            "com.transsion.phonemaster",
+                            "com.cyin.himgr.MainActivity"
                         )
                     }
                 )

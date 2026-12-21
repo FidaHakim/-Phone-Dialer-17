@@ -62,6 +62,7 @@ class DialerInCallService : InCallService() {
     override fun onCreate() {
         super.onCreate()
         TelecomCallBridge.attachService(this)
+        com.example.localcall.LocalCallBootReceiver.ensureListenerRunning(this)
         TelecomCallBridge.registerProximityRefreshCallback {
             mainHandler.post { refreshProximityWakeLock() }
         }

@@ -41,10 +41,11 @@ import com.example.telecom.LockscreenDialerHelper
 import com.example.ui.CallSessionActivity
 
 /**
- * Isolated lightweight foreground service running in `android:process=":localcall"`.
- * Uses pure Handler/Looper + bounded 64 KB stack threads (no Dispatchers.Default/IO pools)
- * to keep idle memory footprint in the 20-40 MB range while reliably receiving Wi-Fi LAN
- * and Bluetooth RFCOMM calls with the screen off or after clearing Recents.
+ * Isolated lightweight background service running in `android:process=":localcall"`.
+ * Uses pure Handler/Looper + bounded threads (no heavy pools) to keep idle memory footprint
+ * in the 20-40 MB range. Runs silently as a `START_STICKY` service when idle (NO foreground
+ * notification, so Phone never appears in Android 13/14/15 "Active apps"), and promotes to
+ * foreground ONLY during an active or ringing local call — matching WhatsApp's call/message lifecycle.
  */
 class LocalCallListenerService : Service() {
 
@@ -117,8 +118,13 @@ class LocalCallListenerService : Service() {
                 }
 
                 LocalCallIpc.MSG_SET_SELF_PHONE_NUMBER -> {
-                    val phone = data.getString(LocalCallIpc.KEY_PHONE_NUMBER).orEmpty()
-                    if (phone.isNotBlank()) engine.setSelfPhoneNumber(phone)
+                    val phones = data.getStringArrayList(LocalCallIpc.KEY_PHONE_NUMBERS).orEmpty()
+                    if (phones.isNotEmpty()) {
+                        engine.setSelfPhoneNumbers(phones)
+                    } else {
+                        val phone = data.getString(LocalCallIpc.KEY_PHONE_NUMBER).orEmpty()
+                        if (phone.isNotBlank()) engine.setSelfPhoneNumber(phone)
+                    }
                 }
 
                 LocalCallIpc.MSG_BIND_CONTACT_DEVICE -> {
@@ -317,10 +323,15 @@ class LocalCallListenerService : Service() {
             }
         }
 
+        cleanupLegacyIdleChannelsAndNotifications()
+        getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(LocalCallIpc.PREF_BG_BLOCKED_BY_OS, false).apply()
         registerSystemListeners()
-        ensureForegroundStarted(includeMicrophone = false)
         engine.startPassiveListeners()
         engine.publishRegisteredPeers()
+        if (isBackgroundListenerEnabled()) {
+            LocalCallKeepAliveJobService.schedulePeriodicKeepAlive(this)
+        }
         serviceHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
     }
 
@@ -383,9 +394,7 @@ class LocalCallListenerService : Service() {
         when {
             session == null -> {
                 stopAlertsAndCancelRingNotification()
-                if (foregroundMicAttached) {
-                    ensureForegroundStarted(includeMicrophone = false)
-                }
+                demoteForegroundToIdleListener()
                 feedbackHelper?.release()
                 feedbackHelper = null
                 releaseScreenWakeLock()
@@ -399,42 +408,36 @@ class LocalCallListenerService : Service() {
             session.phase == LocalCallPhase.CONNECTED -> {
                 feedbackHelper?.stopAllIncomingAlerts()
                 releaseScreenWakeLock()
-                ensureForegroundStarted(includeMicrophone = true)
-                postOngoingLocalCallNotification(session)
+                postOngoingLocalCallNotification(session, includeMicrophone = true)
             }
 
             else -> {
                 feedbackHelper?.stopAllIncomingAlerts()
                 releaseScreenWakeLock()
-                postOngoingLocalCallNotification(session)
+                postOngoingLocalCallNotification(session, includeMicrophone = false)
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         explicitlyStopped = false
-        ensureForegroundStarted(includeMicrophone = engine.session.value?.phase == LocalCallPhase.CONNECTED)
         when (intent?.action) {
             LocalCallIpc.ACTION_START_LISTENER -> {
                 persistServicePrefs(bgEnabled = true)
+                LocalCallKeepAliveJobService.schedulePeriodicKeepAlive(this)
+                engine.startPassiveListeners()
                 engine.refreshPassiveListeners()
             }
 
             LocalCallIpc.ACTION_STOP_LISTENER -> {
                 persistServicePrefs(bgEnabled = false)
+                LocalCallKeepAliveJobService.cancelAll(this)
                 if (engine.session.value == null) {
                     explicitlyStopped = true
                     cancelWatchdogRestartAlarm()
                     serviceHandler.removeCallbacks(watchdogRunnable)
                     stopAlertsAndCancelRingNotification()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        stopForeground(true)
-                    }
-                    foregroundStarted = false
-                    foregroundMicAttached = false
+                    demoteForegroundToIdleListener()
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -456,10 +459,16 @@ class LocalCallListenerService : Service() {
             }
 
             LocalCallIpc.ACTION_WATCHDOG_PING -> {
+                engine.startPassiveListeners()
                 engine.refreshPassiveListeners()
             }
 
             else -> {
+                // Covers null Intent sticky redelivery after OS/OEM process kill
+                if (isBackgroundListenerEnabled()) {
+                    LocalCallKeepAliveJobService.schedulePeriodicKeepAlive(this)
+                }
+                engine.startPassiveListeners()
                 engine.refreshPassiveListeners()
             }
         }
@@ -468,18 +477,18 @@ class LocalCallListenerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder {
         explicitlyStopped = false
-        ensureForegroundStarted(includeMicrophone = engine.session.value?.phase == LocalCallPhase.CONNECTED)
         engine.startPassiveListeners()
         return serviceMessenger.binder
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Deliberately keep :localcall alive when the UI task is swiped from Recents.
-        if (explicitlyStopped) return
-        ensureForegroundStarted(includeMicrophone = engine.session.value?.phase == LocalCallPhase.CONNECTED)
+        // Deliberately keep :localcall alive when Recents / "Clear All Apps" runs.
+        // Schedule staggered post-kill restart waves AFTER XOS 13 Clear All finishes sweeping.
+        if (explicitlyStopped || !isBackgroundListenerEnabled()) return
+        engine.startPassiveListeners()
         engine.refreshPassiveListeners()
         engine.enforceMemoryBudget(aggressive = engine.session.value == null)
-        scheduleWatchdogRestartAlarm()
+        triggerBackgroundSelfRestart(delayMs = 2_000L, sendImmediateBroadcast = false)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -502,27 +511,58 @@ class LocalCallListenerService : Service() {
     }
 
     override fun onDestroy() {
+        val shouldRestart = !explicitlyStopped && isBackgroundListenerEnabled()
         serviceHandler.removeCallbacks(watchdogRunnable)
         serviceHandler.removeCallbacks(releaseScreenWakeRunnable)
         serviceHandler.removeCallbacks(postWakeLaunchRetryRunnable)
         serviceHandler.removeCallbacks(secondaryWakeLaunchRetryRunnable)
         unregisterSystemListeners()
         stopAlertsAndCancelRingNotification()
+        demoteForegroundToIdleListener()
         releaseScreenWakeLock()
         feedbackHelper?.release()
         feedbackHelper = null
         engine.release()
         clients.clear()
+        if (shouldRestart) {
+            triggerBackgroundSelfRestart(delayMs = 1_200L, sendImmediateBroadcast = true)
+        }
         super.onDestroy()
     }
 
-    private fun ensureForegroundStarted(includeMicrophone: Boolean) {
+    private fun isBackgroundListenerEnabled(): Boolean {
+        return getSharedPreferences(LocalCallIpc.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(LocalCallIpc.PREF_BG_ENABLED, true)
+    }
+
+    private fun demoteForegroundToIdleListener() {
+        if (foregroundStarted) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            }
+        }
+        foregroundStarted = false
+        foregroundMicAttached = false
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(RING_NOTIF_ID)
+            nm?.cancel(IDLE_NOTIF_ID)
+        }
+    }
+
+    private fun ensureCallForegroundStarted(
+        notification: Notification,
+        includeMicrophone: Boolean
+    ): Boolean {
         val wantMic = includeMicrophone &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (foregroundStarted && foregroundMicAttached == wantMic) return
+        if (foregroundStarted && foregroundMicAttached == wantMic) return false
 
-        ensureChannels()
-        val notif = buildIdleListenerNotification()
         val started = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val hasBtConnect = ContextCompat.checkSelfPermission(
@@ -538,22 +578,22 @@ class LocalCallListenerService : Service() {
                 if (wantMic) {
                     fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 }
-                startForeground(IDLE_NOTIF_ID, notif, fgsType)
+                startForeground(RING_NOTIF_ID, notification, fgsType)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 if (wantMic) {
                     fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 }
-                startForeground(IDLE_NOTIF_ID, notif, fgsType)
+                startForeground(RING_NOTIF_ID, notification, fgsType)
             } else {
-                startForeground(IDLE_NOTIF_ID, notif)
+                startForeground(RING_NOTIF_ID, notification)
             }
             true
         }.getOrElse {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 runCatching {
-                    startForeground(IDLE_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                    startForeground(RING_NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
                     true
                 }.getOrDefault(false)
             } else {
@@ -564,6 +604,7 @@ class LocalCallListenerService : Service() {
             foregroundStarted = true
             foregroundMicAttached = wantMic
         }
+        return started
     }
 
     private fun registerSystemListeners() {
@@ -601,6 +642,7 @@ class LocalCallListenerService : Service() {
             val filter = IntentFilter().apply {
                 addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+                addAction(Intent.ACTION_USER_PRESENT)
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_SCREEN_OFF)
             }
@@ -620,40 +662,57 @@ class LocalCallListenerService : Service() {
         systemStateReceiver = null
     }
 
-    private fun scheduleWatchdogRestartAlarm() {
+    private fun triggerBackgroundSelfRestart(delayMs: Long, sendImmediateBroadcast: Boolean) {
+        if (sendImmediateBroadcast) {
+            runCatching {
+                sendBroadcast(
+                    Intent(this, LocalCallBootReceiver::class.java).apply {
+                        action = LocalCallIpc.ACTION_RESTART_LISTENER
+                    }
+                )
+            }
+        }
+        scheduleWatchdogRestartAlarm(delayMs, WATCHDOG_REQ_CODE)
+        scheduleWatchdogRestartAlarm((delayMs + 5_500L).coerceAtLeast(7_500L), WATCHDOG_REQ_CODE_SECONDARY)
+        LocalCallKeepAliveJobService.scheduleImmediateRestart(applicationContext, delayMs)
+        LocalCallKeepAliveJobService.schedulePeriodicKeepAlive(applicationContext)
+    }
+
+    private fun scheduleWatchdogRestartAlarm(delayMs: Long = 2_000L, requestCode: Int = WATCHDOG_REQ_CODE) {
         val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pending = watchdogPendingIntent() ?: return
-        val triggerAt = SystemClock.elapsedRealtime() + 2_500L
+        val pending = watchdogPendingIntent(requestCode) ?: return
+        val triggerAt = SystemClock.elapsedRealtime() + delayMs
+        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            runCatching { am.canScheduleExactAlarms() }.getOrDefault(false)
         runCatching {
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            }
+        }.onFailure {
+            runCatching {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            }
         }
     }
 
     private fun cancelWatchdogRestartAlarm() {
         val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val pending = watchdogPendingIntent() ?: return
-        runCatching { am.cancel(pending) }
+        watchdogPendingIntent(WATCHDOG_REQ_CODE)?.let { runCatching { am.cancel(it) } }
+        watchdogPendingIntent(WATCHDOG_REQ_CODE_SECONDARY)?.let { runCatching { am.cancel(it) } }
     }
 
-    private fun watchdogPendingIntent(): PendingIntent? {
-        val intent = Intent(this, LocalCallListenerService::class.java).apply {
-            action = LocalCallIpc.ACTION_WATCHDOG_PING
+    private fun watchdogPendingIntent(requestCode: Int = WATCHDOG_REQ_CODE): PendingIntent? {
+        val intent = Intent(this, LocalCallBootReceiver::class.java).apply {
+            action = LocalCallIpc.ACTION_RESTART_LISTENER
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            PendingIntent.getForegroundService(
-                this,
-                WATCHDOG_REQ_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else {
-            PendingIntent.getService(
-                this,
-                WATCHDOG_REQ_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
+        return PendingIntent.getBroadcast(
+            this,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun handleIncomingLocalRing(incoming: LocalCallSessionState) {
@@ -776,29 +835,26 @@ class LocalCallListenerService : Service() {
         }
     }
 
+    private fun cleanupLegacyIdleChannelsAndNotifications() {
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            nm.cancel(IDLE_NOTIF_ID)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.deleteNotificationChannel(LEGACY_IDLE_CHANNEL_ID)
+                nm.deleteNotificationChannel(IDLE_CHANNEL_ID)
+                nm.deleteNotificationChannel(LEGACY_RING_CHANNEL_ID)
+            }
+        }
+    }
+
     private fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        // Delete legacy channels so stale/muted settings never linger on upgrades
+        // Ensure legacy idle channels never linger on upgrades
         runCatching { nm.deleteNotificationChannel(LEGACY_IDLE_CHANNEL_ID) }
+        runCatching { nm.deleteNotificationChannel(IDLE_CHANNEL_ID) }
         runCatching { nm.deleteNotificationChannel(LEGACY_RING_CHANNEL_ID) }
 
-        if (nm.getNotificationChannel(IDLE_CHANNEL_ID) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    IDLE_CHANNEL_ID,
-                    "Background Service",
-                    NotificationManager.IMPORTANCE_NONE
-                ).apply {
-                    description = "Keeps offline Wi-Fi and Bluetooth calling ready"
-                    setShowBadge(false)
-                    enableLights(false)
-                    enableVibration(false)
-                    setSound(null, null)
-                    lockscreenVisibility = Notification.VISIBILITY_SECRET
-                }
-            )
-        }
         if (nm.getNotificationChannel(RING_CHANNEL_ID) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(
@@ -830,20 +886,6 @@ class LocalCallListenerService : Service() {
         }
     }
 
-    private fun buildIdleListenerNotification(): Notification {
-        return NotificationCompat.Builder(this, IDLE_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
-            .setContentTitle("")
-            .setContentText("")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setSilent(true)
-            .setLocalOnly(true)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-            .build()
-    }
-
     @SuppressLint("MissingPermission")
     private fun postIncomingRingNotification(
         session: LocalCallSessionState,
@@ -856,12 +898,6 @@ class LocalCallListenerService : Service() {
             buildCallSessionIntent(LocalCallIpc.ACTION_OPEN_LOCAL_CALL, session, wakeNonce = wakeNonce),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return openPending
-        }
         runCatching {
             ensureChannels()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return openPending
@@ -918,22 +954,29 @@ class LocalCallListenerService : Service() {
                 builder.setFullScreenIntent(openPending, true)
             }
 
-            if (forceFullScreenAlert) {
-                runCatching { nm.cancel(RING_NOTIF_ID) }
+            val notif = builder.build()
+            val promotedNow = ensureCallForegroundStarted(notif, includeMicrophone = false)
+
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                if (forceFullScreenAlert && !promotedNow) {
+                    runCatching { nm.cancel(RING_NOTIF_ID) }
+                }
+                if (!promotedNow || forceFullScreenAlert) {
+                    nm.notify(RING_NOTIF_ID, notif)
+                }
             }
-            nm.notify(RING_NOTIF_ID, builder.build())
         }
         return openPending
     }
 
     @SuppressLint("MissingPermission")
-    private fun postOngoingLocalCallNotification(session: LocalCallSessionState) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+    private fun postOngoingLocalCallNotification(
+        session: LocalCallSessionState,
+        includeMicrophone: Boolean
+    ) {
         runCatching {
             ensureChannels()
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -971,13 +1014,21 @@ class LocalCallListenerService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setOngoing(true)
                 .setUsesChronometer(session.phase == LocalCallPhase.CONNECTED)
                 .setContentIntent(openPending)
                 .addPerson(callerPerson)
                 .setStyle(NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPending))
                 .build()
-            nm.notify(RING_NOTIF_ID, notif)
+
+            ensureCallForegroundStarted(notif, includeMicrophone = includeMicrophone)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                nm.notify(RING_NOTIF_ID, notif)
+            }
         }
     }
 
@@ -1010,7 +1061,8 @@ class LocalCallListenerService : Service() {
         private const val IDLE_NOTIF_ID = 9400
         private const val RING_NOTIF_ID = 9402
         private const val WATCHDOG_REQ_CODE = 9409
-        private const val WATCHDOG_INTERVAL_MS = 45_000L
+        private const val WATCHDOG_REQ_CODE_SECONDARY = 9410
+        private const val WATCHDOG_INTERVAL_MS = 25_000L
         private const val INCOMING_WAKE_TIMEOUT_MS = 35_000L
         private const val WAKE_LAUNCH_RETRY_DELAY_MS = 220L
         private const val WAKE_LAUNCH_SECONDARY_RETRY_MS = 900L

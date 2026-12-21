@@ -25,6 +25,8 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.compose.runtime.Immutable
@@ -293,22 +295,86 @@ class LocalCallEngine internal constructor(
     @Volatile
     private var selfPhoneNumber: String = LocalPeerIdentity.getSelfPhoneNumber(context)
     @Volatile
-    private var selfPhoneHash: String = LocalPeerIdentity.getSelfPhoneHash(context)
+    private var selfPhoneNumbers: List<String> = LocalPeerIdentity.getSelfPhoneNumbers(context)
+    @Volatile
+    private var selfPhoneHashes: List<String> = LocalPeerIdentity.getSelfPhoneHashes(context)
+    @Volatile
+    private var selfPhoneHashWire: String = selfPhoneHashes.joinToString(",")
     private val nsdServiceName = "SuferLocal-$selfPeerId"
     private val discoveredWifiPeers = ConcurrentHashMap<String, LocalPeerDevice>()
+
+    fun syncDetectedSimNumbersIfAvailable(): List<RegisteredSimNumber> {
+        val registered = LocalPeerIdentity.autoRegisterDeviceSimNumbers(context)
+        if (registered.isNotEmpty()) {
+            val prevWire = selfPhoneHashWire
+            val nums = registered.map { it.phoneNumber }
+            val hashes = registered.map { it.phoneHash }.distinct()
+            selfPhoneNumbers = nums
+            selfPhoneHashes = hashes
+            selfPhoneHashWire = hashes.joinToString(",")
+            selfPhoneNumber = nums.firstOrNull().orEmpty()
+            val port = wifiTcpServer?.localPort ?: 0
+            if (selfPhoneHashWire != prevWire && passiveStarted.get() && port > 0 && env.isWifiConnected()) {
+                registerNsdService(port)
+            }
+        }
+        return registered
+    }
 
     fun setSelfPhoneNumber(rawPhone: String) {
         val hash = LocalPeerIdentity.hashPhoneDigits(rawPhone)
         if (hash.isNotEmpty()) {
             val trimmed = rawPhone.trim()
-            val changed = hash != selfPhoneHash
-            selfPhoneNumber = trimmed
-            selfPhoneHash = hash
             LocalPeerIdentity.saveSelfPhoneNumber(context, trimmed)
+            val simDetected = LocalPeerIdentity.detectDeviceSimNumbers(context)
+            val combinedNums = buildList {
+                add(trimmed)
+                simDetected.forEach { sim ->
+                    if (LocalPeerIdentity.normalizePhoneDigits(sim.phoneNumber) != LocalPeerIdentity.normalizePhoneDigits(trimmed)) {
+                        add(sim.phoneNumber)
+                    }
+                }
+            }
+            val combinedHashes = combinedNums.mapNotNull {
+                LocalPeerIdentity.hashPhoneDigits(it).takeIf { h -> h.isNotEmpty() }
+            }.distinct()
+            val nextWire = combinedHashes.joinToString(",")
+            val changed = nextWire != selfPhoneHashWire
+            selfPhoneNumber = trimmed
+            selfPhoneNumbers = combinedNums
+            selfPhoneHashes = combinedHashes
+            selfPhoneHashWire = nextWire
             val port = wifiTcpServer?.localPort ?: 0
             if (changed && passiveStarted.get() && port > 0 && env.isWifiConnected()) {
                 registerNsdService(port)
             }
+        }
+    }
+
+    fun setSelfPhoneNumbers(rawPhones: List<String>) {
+        val cleanNums = ArrayList<String>(rawPhones.size)
+        val hashes = ArrayList<String>(rawPhones.size)
+        val seen = HashSet<String>(rawPhones.size)
+        rawPhones.forEach { raw ->
+            val trimmed = raw.trim()
+            val norm = LocalPeerIdentity.normalizePhoneDigits(trimmed)
+            val hash = LocalPeerIdentity.hashPhoneDigits(trimmed)
+            if (norm.isNotEmpty() && hash.isNotEmpty() && seen.add(norm)) {
+                cleanNums.add(trimmed)
+                hashes.add(hash)
+            }
+        }
+        if (cleanNums.isEmpty()) return
+        LocalPeerIdentity.saveRegisteredNumbersList(context, cleanNums)
+        val nextWire = hashes.joinToString(",")
+        val changed = nextWire != selfPhoneHashWire
+        selfPhoneNumbers = cleanNums
+        selfPhoneHashes = hashes
+        selfPhoneHashWire = nextWire
+        selfPhoneNumber = cleanNums.first()
+        val port = wifiTcpServer?.localPort ?: 0
+        if (changed && passiveStarted.get() && port > 0 && env.isWifiConnected()) {
+            registerNsdService(port)
         }
     }
 
@@ -363,10 +429,30 @@ class LocalCallEngine internal constructor(
     private var btSecureThread: Thread? = null
 
     private var passiveStarted = AtomicBoolean(false)
+    private val released = AtomicBoolean(false)
     private val wifiListenerActive = AtomicBoolean(false)
     private val btListenerActive = AtomicBoolean(false)
     private val activeSocketCallId = AtomicReference<String?>(null)
     private val pendingConnectBtSocket = AtomicReference<BluetoothSocket?>(null)
+    private val retryHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var wifiRetryBackoffMs: Long = 1_500L
+    @Volatile
+    private var udpRetryBackoffMs: Long = 1_500L
+    @Volatile
+    private var btRetryBackoffMs: Long = 2_000L
+    private val wifiRetryRunnable = Runnable { refreshPassiveListeners() }
+    private val udpRetryRunnable = Runnable {
+        if (passiveStarted.get() && !released.get()) {
+            val port = wifiTcpServer?.takeIf { !it.isClosed }?.localPort
+            if (port != null && (wifiUdpSocket == null || wifiUdpSocket?.isClosed == true)) {
+                startUdpResponder(port)
+            } else {
+                refreshPassiveListeners()
+            }
+        }
+    }
+    private val btRetryRunnable = Runnable { syncBluetoothAcceptors() }
 
     private var wifiTcpServer: ServerSocket? = null
     private var wifiUdpSocket: DatagramSocket? = null
@@ -526,15 +612,25 @@ class LocalCallEngine internal constructor(
     }
 
     fun startPassiveListeners() {
+        if (released.get()) return
         passiveStarted.set(true)
-        if ((wifiTcpServer == null || wifiTcpServer?.isClosed == true) && wifiListenerActive.compareAndSet(false, true)) {
-            wifiServerThread = startCompactDaemonThread("SuferLocal-Wifi") { startWifiLanServer() }
+        syncDetectedSimNumbersIfAvailable()
+        val tcpDead = wifiTcpServer == null || wifiTcpServer?.isClosed == true || wifiServerThread?.isAlive != true
+        if (tcpDead) {
+            if (wifiTcpServer?.isClosed == false && wifiServerThread?.isAlive != true) {
+                runCatching { wifiTcpServer?.close() }
+                wifiTcpServer = null
+                wifiListenerActive.set(false)
+            }
+            if (wifiListenerActive.compareAndSet(false, true)) {
+                wifiServerThread = startCompactDaemonThread("SuferLocal-Wifi") { startWifiLanServer() }
+            }
         } else {
             wifiTcpServer?.takeIf { !it.isClosed }?.let { server ->
                 if (env.isWifiConnected()) {
                     acquireWifiLocks()
                 }
-                if (wifiUdpSocket == null || wifiUdpSocket?.isClosed == true) {
+                if (wifiUdpSocket == null || wifiUdpSocket?.isClosed == true || udpResponderThread?.isAlive != true) {
                     startUdpResponder(server.localPort)
                 }
             }
@@ -543,8 +639,15 @@ class LocalCallEngine internal constructor(
     }
 
     fun refreshPassiveListeners() {
-        if (!passiveStarted.get()) return
-        if (wifiTcpServer == null || wifiTcpServer?.isClosed == true) {
+        if (!passiveStarted.get() || released.get()) return
+        syncDetectedSimNumbersIfAvailable()
+        val tcpDead = wifiTcpServer == null || wifiTcpServer?.isClosed == true || wifiServerThread?.isAlive != true
+        if (tcpDead) {
+            if (wifiTcpServer?.isClosed == false && wifiServerThread?.isAlive != true) {
+                runCatching { wifiTcpServer?.close() }
+                wifiTcpServer = null
+                wifiListenerActive.set(false)
+            }
             if (wifiListenerActive.compareAndSet(false, true)) {
                 wifiServerThread = startCompactDaemonThread("SuferLocal-Wifi") { startWifiLanServer() }
             }
@@ -556,7 +659,7 @@ class LocalCallEngine internal constructor(
                     registerNsdService(port)
                 }
             }
-            if (port > 0 && (wifiUdpSocket == null || wifiUdpSocket?.isClosed == true)) {
+            if (port > 0 && (wifiUdpSocket == null || wifiUdpSocket?.isClosed == true || udpResponderThread?.isAlive != true)) {
                 startUdpResponder(port)
             }
         }
@@ -564,11 +667,25 @@ class LocalCallEngine internal constructor(
     }
 
     private fun syncBluetoothAcceptors() {
+        if (released.get()) return
         val btReady = passiveStarted.get() && env.isBluetoothEnabled() && env.hasBluetoothConnectPermission()
         if (btReady) {
+            val openDead = btOpenThread?.isAlive != true
+            val secDead = btSecureThread?.isAlive != true
             if (btListenerActive.compareAndSet(false, true)) {
                 btOpenThread = startCompactDaemonThread("SuferLocal-BtOpen") { startBluetoothAcceptLoop(secure = false) }
                 btSecureThread = startCompactDaemonThread("SuferLocal-BtSec") { startBluetoothAcceptLoop(secure = true) }
+            } else if (openDead || secDead) {
+                if (openDead) {
+                    runCatching { btInsecureServerSocket?.close() }
+                    btInsecureServerSocket = null
+                    btOpenThread = startCompactDaemonThread("SuferLocal-BtOpen") { startBluetoothAcceptLoop(secure = false) }
+                }
+                if (secDead) {
+                    runCatching { btSecureServerSocket?.close() }
+                    btSecureServerSocket = null
+                    btSecureThread = startCompactDaemonThread("SuferLocal-BtSec") { startBluetoothAcceptLoop(secure = true) }
+                }
             }
         } else if (btListenerActive.compareAndSet(true, false)) {
             stopBluetoothAcceptors()
@@ -616,8 +733,8 @@ class LocalCallEngine internal constructor(
             is AutoLocalCallPlan.RequiresSetup -> {
                 updateSetupPrompt(
                     plan.prompt.copy(
-                        selfPhoneNumber = selfPhoneNumber,
-                        requiresNumberSetup = selfPhoneHash.isEmpty() || targetPhoneHash.isEmpty(),
+                        selfPhoneNumber = selfPhoneNumbers.joinToString(", ").ifBlank { selfPhoneNumber },
+                        requiresNumberSetup = selfPhoneHashes.isEmpty() || targetPhoneHash.isEmpty(),
                         nearbyWifiDevices = discoveredWifiPeers.values.toList()
                     )
                 )
@@ -668,8 +785,8 @@ class LocalCallEngine internal constructor(
                             micPermissionGranted = true,
                             message = "Select the Bluetooth device registered for $contactName (${phoneNumber.ifBlank { "no number" }}).",
                             pairedDevices = plan.peers,
-                            selfPhoneNumber = selfPhoneNumber,
-                            requiresNumberSetup = selfPhoneHash.isEmpty()
+                            selfPhoneNumber = selfPhoneNumbers.joinToString(", ").ifBlank { selfPhoneNumber },
+                            requiresNumberSetup = selfPhoneHashes.isEmpty()
                         )
                     )
                 } else {
@@ -791,10 +908,11 @@ class LocalCallEngine internal constructor(
                 if (isActive && _session.value?.callId == callId) {
                     if (wifiResult.needsNumberMatch) {
                         val nearbyList = wifiResult.unmatchedPeers
+                        val selfRegistered = selfPhoneHashes.isNotEmpty()
                         val message = when {
                             targetPhoneHash.isEmpty() ->
                                 "Save a valid phone number for $contactName to reach them over Wi-Fi."
-                            selfPhoneHash.isEmpty() ->
+                            !selfRegistered ->
                                 "Save your own phone number below, and ensure $contactName has registered ${phoneNumber.ifBlank { "their number" }} on this Wi-Fi."
                             nearbyList.isNotEmpty() ->
                                 "No device on this Wi-Fi is registered with $phoneNumber. Confirm ${contactName}'s number is registered in their dialer, or select their Bluetooth device below."
@@ -811,8 +929,8 @@ class LocalCallEngine internal constructor(
                                 micPermissionGranted = env.hasRecordAudioPermission(),
                                 message = message,
                                 pairedDevices = btPeers,
-                                selfPhoneNumber = selfPhoneNumber,
-                                requiresNumberSetup = true,
+                                selfPhoneNumber = selfPhoneNumbers.joinToString(", ").ifBlank { selfPhoneNumber },
+                                requiresNumberSetup = !selfRegistered || targetPhoneHash.isEmpty(),
                                 nearbyWifiDevices = nearbyList
                             )
                         )
@@ -1135,7 +1253,7 @@ class LocalCallEngine internal constructor(
                 out = dataOut,
                 callerName = env.localDeviceLabel(),
                 callerPhone = selfPhoneNumber,
-                senderPhoneHash = selfPhoneHash,
+                senderPhoneHash = selfPhoneHashWire,
                 protocolTag = "NUM_V3",
                 targetPhoneHash = effectiveTargetHash
             )
@@ -1178,12 +1296,12 @@ class LocalCallEngine internal constructor(
                             val targetPhoneHash = dataIn.readUTF()
 
                             val isForMe = if (transport == LocalCallTransport.BLUETOOTH) {
-                                // Bluetooth sockets are explicitly bound per device; if targetPhoneHash & selfPhoneHash are set, still verify match.
-                                targetPhoneHash.isBlank() || selfPhoneHash.isBlank() ||
-                                    LocalPeerIdentity.isInviteAddressedToMe(targetPhoneHash, selfPhoneHash)
+                                // Bluetooth sockets are explicitly bound per device; if targetPhoneHash & selfPhoneHashes are set, verify match against any SIM.
+                                targetPhoneHash.isBlank() || selfPhoneHashes.isEmpty() ||
+                                    LocalPeerIdentity.isInviteAddressedToMe(targetPhoneHash, selfPhoneHashes)
                             } else {
                                 protocolTag == "NUM_V3" &&
-                                    LocalPeerIdentity.isInviteAddressedToMe(targetPhoneHash, selfPhoneHash)
+                                    LocalPeerIdentity.isInviteAddressedToMe(targetPhoneHash, selfPhoneHashes)
                             }
                             if (!isForMe) {
                                 sendPacket(dataOut, PACKET_REJECT_ID_MISMATCH)
@@ -1825,21 +1943,46 @@ class LocalCallEngine internal constructor(
         }
     }
 
+    private fun scheduleWifiServerRetry() {
+        if (!passiveStarted.get() || released.get()) return
+        val delayMs = wifiRetryBackoffMs
+        wifiRetryBackoffMs = (wifiRetryBackoffMs * 2L).coerceAtMost(12_000L)
+        retryHandler.removeCallbacks(wifiRetryRunnable)
+        retryHandler.postDelayed(wifiRetryRunnable, delayMs)
+    }
+
+    private fun scheduleUdpResponderRetry() {
+        if (!passiveStarted.get() || released.get()) return
+        val delayMs = udpRetryBackoffMs
+        udpRetryBackoffMs = (udpRetryBackoffMs * 2L).coerceAtMost(12_000L)
+        retryHandler.removeCallbacks(udpRetryRunnable)
+        retryHandler.postDelayed(udpRetryRunnable, delayMs)
+    }
+
+    private fun scheduleBluetoothRetry() {
+        if (!passiveStarted.get() || released.get()) return
+        val delayMs = btRetryBackoffMs
+        btRetryBackoffMs = (btRetryBackoffMs * 2L).coerceAtMost(12_000L)
+        retryHandler.removeCallbacks(btRetryRunnable)
+        retryHandler.postDelayed(btRetryRunnable, delayMs)
+    }
+
     private fun startWifiLanServer() {
-        runCatching {
+        try {
             if (env.isWifiConnected()) {
                 acquireWifiLocks()
             }
 
             val server = runCatching { ServerSocket(WIFI_FIXED_TCP_PORT) }.getOrElse { ServerSocket(0) }
             wifiTcpServer = server
+            wifiRetryBackoffMs = 1_500L
             val listenPort = server.localPort
             if (env.isWifiConnected()) {
                 registerNsdService(listenPort)
             }
             startUdpResponder(listenPort)
 
-            while (passiveStarted.get() && !server.isClosed && !Thread.currentThread().isInterrupted) {
+            while (passiveStarted.get() && !released.get() && !server.isClosed && !Thread.currentThread().isInterrupted) {
                 val client = server.accept()
                 acquireBriefCpuWakeLock(15_000L)
                 val isBusy = activeSocketCallId.get() != null ||
@@ -1864,67 +2007,84 @@ class LocalCallEngine internal constructor(
                     outgoing = false
                 )
             }
-        }.onFailure { e ->
-            Log.d(TAG, "Wi-Fi LAN listener inactive: ${e.message}")
-        }.also {
+        } catch (e: Throwable) {
+            Log.d(TAG, "Wi-Fi LAN listener interrupted/failed, scheduling restart: ${e.message}")
+        } finally {
+            runCatching { wifiTcpServer?.close() }
+            wifiTcpServer = null
             wifiListenerActive.set(false)
+            if (passiveStarted.get() && !released.get() && !Thread.currentThread().isInterrupted) {
+                scheduleWifiServerRetry()
+            }
         }
     }
 
     @SuppressLint("MissingPermission")
     private fun startBluetoothAcceptLoop(secure: Boolean) {
-        while (passiveStarted.get() && btListenerActive.get() && !Thread.currentThread().isInterrupted) {
-            try {
-                if (!env.isBluetoothEnabled() || !env.hasBluetoothConnectPermission()) {
-                    Thread.sleep(2500L)
-                    continue
-                }
-                val adapter: BluetoothAdapter =
-                    (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
-                        ?: break
-                val server = runCatching {
-                    if (secure) {
-                        adapter.listenUsingRfcommWithServiceRecord("SuferLocalCall", LOCAL_CALL_UUID)
-                    } else {
-                        adapter.listenUsingInsecureRfcommWithServiceRecord("SuferLocalCallOpen", LOCAL_CALL_INSECURE_UUID)
+        try {
+            while (passiveStarted.get() && btListenerActive.get() && !released.get() && !Thread.currentThread().isInterrupted) {
+                try {
+                    if (!env.isBluetoothEnabled() || !env.hasBluetoothConnectPermission()) {
+                        Thread.sleep(2500L)
+                        continue
                     }
-                }.getOrNull()
-
-                if (server == null) {
-                    Thread.sleep(2500L)
-                    continue
-                }
-                if (secure) btSecureServerSocket = server else btInsecureServerSocket = server
-                val accepted = server.accept()
-                acquireBriefCpuWakeLock(15_000L)
-                runCatching { server.close() }
-                if (secure) btSecureServerSocket = null else btInsecureServerSocket = null
-
-                if (accepted != null) {
-                    val isBusy = activeSocketCallId.get() != null ||
-                        (_session.value != null && _session.value?.phase != LocalCallPhase.DISCOVERING)
-                    if (isBusy) {
-                        runCatching {
-                            val out = DataOutputStream(accepted.outputStream)
-                            sendPacket(out, PACKET_REJECT)
-                            accepted.close()
+                    val adapter: BluetoothAdapter =
+                        (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+                            ?: run {
+                                Thread.sleep(2500L)
+                                continue
+                            }
+                    val server = runCatching {
+                        if (secure) {
+                            adapter.listenUsingRfcommWithServiceRecord("SuferLocalCall", LOCAL_CALL_UUID)
+                        } else {
+                            adapter.listenUsingInsecureRfcommWithServiceRecord("SuferLocalCallOpen", LOCAL_CALL_INSECURE_UUID)
                         }
-                    } else {
-                        val incomingCallId = UUID.randomUUID().toString().take(8)
-                        val btLabel = accepted.remoteDevice?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Peer"
-                        attachConnectedSocket(
-                            callId = incomingCallId,
-                            transport = LocalCallTransport.BLUETOOTH,
-                            tcpSocket = null,
-                            btSocket = accepted,
-                            peerName = btLabel,
-                            phoneNumber = accepted.remoteDevice?.address.orEmpty(),
-                            outgoing = false
-                        )
+                    }.getOrNull()
+
+                    if (server == null) {
+                        Thread.sleep(2500L)
+                        continue
                     }
+                    btRetryBackoffMs = 2_000L
+                    if (secure) btSecureServerSocket = server else btInsecureServerSocket = server
+                    val accepted = server.accept()
+                    acquireBriefCpuWakeLock(15_000L)
+                    runCatching { server.close() }
+                    if (secure) btSecureServerSocket = null else btInsecureServerSocket = null
+
+                    if (accepted != null) {
+                        val isBusy = activeSocketCallId.get() != null ||
+                            (_session.value != null && _session.value?.phase != LocalCallPhase.DISCOVERING)
+                        if (isBusy) {
+                            runCatching {
+                                val out = DataOutputStream(accepted.outputStream)
+                                sendPacket(out, PACKET_REJECT)
+                                accepted.close()
+                            }
+                        } else {
+                            val incomingCallId = UUID.randomUUID().toString().take(8)
+                            val btLabel = accepted.remoteDevice?.name?.takeIf { it.isNotBlank() } ?: "Bluetooth Peer"
+                            attachConnectedSocket(
+                                callId = incomingCallId,
+                                transport = LocalCallTransport.BLUETOOTH,
+                                tcpSocket = null,
+                                btSocket = accepted,
+                                peerName = btLabel,
+                                phoneNumber = accepted.remoteDevice?.address.orEmpty(),
+                                outgoing = false
+                            )
+                        }
+                    }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Exception) {
+                    runCatching { Thread.sleep(2000L) }
                 }
-            } catch (_: Exception) {
-                runCatching { Thread.sleep(2000L) }
+            }
+        } finally {
+            if (passiveStarted.get() && !released.get() && env.isBluetoothEnabled() && env.hasBluetoothConnectPermission() && !Thread.currentThread().isInterrupted) {
+                scheduleBluetoothRetry()
             }
         }
     }
@@ -1943,8 +2103,8 @@ class LocalCallEngine internal constructor(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     runCatching { setAttribute("name", env.localDeviceLabel()) }
                     runCatching { setAttribute("pid", selfPeerId) }
-                    if (selfPhoneHash.isNotEmpty()) {
-                        runCatching { setAttribute("ph", selfPhoneHash) }
+                    if (selfPhoneHashWire.isNotEmpty()) {
+                        runCatching { setAttribute("ph", selfPhoneHashWire) }
                     }
                 }
             }
@@ -1960,17 +2120,22 @@ class LocalCallEngine internal constructor(
     }
 
     private fun startUdpResponder(tcpPort: Int) {
+        if (released.get()) return
         udpResponderThread?.interrupt()
+        runCatching { wifiUdpSocket?.close() }
+        wifiUdpSocket = null
         udpResponderThread = startCompactDaemonThread("SuferLocal-Udp") {
-            runCatching {
+            var exitedCleanly = false
+            try {
                 val udp = DatagramSocket(null).apply {
                     reuseAddress = true
                     broadcast = true
                     bind(InetSocketAddress(UDP_DISCOVERY_PORT))
                 }
                 wifiUdpSocket = udp
+                udpRetryBackoffMs = 1_500L
                 val buf = ByteArray(512)
-                while (passiveStarted.get() && !udp.isClosed && !Thread.currentThread().isInterrupted) {
+                while (passiveStarted.get() && !released.get() && !udp.isClosed && !Thread.currentThread().isInterrupted) {
                     val packet = DatagramPacket(buf, buf.size)
                     udp.receive(packet)
                     val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
@@ -1978,7 +2143,7 @@ class LocalCallEngine internal constructor(
                     val isPingFromPeer = handleDiscoveryMessage(msg, senderHost)
                     if (isPingFromPeer && packet.address != null) {
                         acquireBriefCpuWakeLock(4_000L)
-                        val reply = "SUFER_PONG|$selfPeerId|${env.localDeviceLabel()}|$tcpPort|$selfPhoneHash"
+                        val reply = "SUFER_PONG|$selfPeerId|${env.localDeviceLabel()}|$tcpPort|$selfPhoneHashWire"
                             .toByteArray(Charsets.UTF_8)
                         runCatching {
                             udp.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
@@ -1990,8 +2155,15 @@ class LocalCallEngine internal constructor(
                         }
                     }
                 }
-            }.onFailure { e ->
-                Log.d(TAG, "UDP discovery responder inactive: ${e.message}")
+                exitedCleanly = true
+            } catch (e: Throwable) {
+                Log.d(TAG, "UDP discovery responder inactive, scheduling retry: ${e.message}")
+            } finally {
+                runCatching { wifiUdpSocket?.close() }
+                wifiUdpSocket = null
+                if (!exitedCleanly || (passiveStarted.get() && !released.get() && !Thread.currentThread().isInterrupted)) {
+                    scheduleUdpResponderRetry()
+                }
             }
         }
     }
@@ -2058,7 +2230,8 @@ class LocalCallEngine internal constructor(
         } else {
             field4
         }
-        if (senderPhoneHash.isNotEmpty() && senderPhoneHash == selfPhoneHash) return false
+        val senderTokens = senderPhoneHash.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (selfPhoneHashes.isNotEmpty() && senderTokens.any { it in selfPhoneHashes }) return false
         if (!senderHost.isNullOrBlank() && senderPort > 0) {
             val mapKey = senderPhoneHash.ifEmpty { senderId }
             if (!discoveredWifiPeers.containsKey(mapKey) && discoveredWifiPeers.size >= MAX_CACHED_PEERS) {
@@ -2091,7 +2264,7 @@ class LocalCallEngine internal constructor(
         // Trigger NSD browse alongside UDP LAN broadcast + unicast wake pings for locked phones
         startNsdDiscoveryOnce(localIps)
         val listenPort = wifiTcpServer?.localPort ?: WIFI_FIXED_TCP_PORT
-        val payload = "SUFER_PING|$selfPeerId|${env.localDeviceLabel()}|$listenPort|$selfPhoneHash"
+        val payload = "SUFER_PING|$selfPeerId|${env.localDeviceLabel()}|$listenPort|$selfPhoneHashWire"
             .toByteArray(Charsets.UTF_8)
         runCatching {
             val targets = buildList {
@@ -2169,7 +2342,8 @@ class LocalCallEngine internal constructor(
                                     serviceInfo.attributes["ph"]?.let { String(it, Charsets.UTF_8) }
                                 } else null
                                 val cleanPh = attrPh.orEmpty()
-                                if (cleanPh.isNotEmpty() && cleanPh == selfPhoneHash) return
+                                val cleanTokens = cleanPh.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                if (selfPhoneHashes.isNotEmpty() && cleanTokens.any { it in selfPhoneHashes }) return
                                 val displayName = attrName?.takeIf { it.isNotBlank() }
                                     ?: serviceInfo.serviceName.removePrefix("SuferLocal-").ifBlank { "Wi-Fi Peer" }
                                 val mapKey = cleanPh.ifEmpty { serviceInfo.serviceName }
@@ -2290,7 +2464,9 @@ class LocalCallEngine internal constructor(
     }
 
     fun release() {
+        released.set(true)
         passiveStarted.set(false)
+        retryHandler.removeCallbacksAndMessages(null)
         endLocalCall()
         stopBluetoothAcceptors()
         wifiListenerActive.set(false)

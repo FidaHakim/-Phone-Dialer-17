@@ -345,7 +345,7 @@ class LocalCallEngineTest {
     }
 
     @Test
-    fun localCallService_runsInIsolatedProcessHidesActiveNotificationAndSurvivesTaskRemoval() {
+    fun localCallService_runsInIsolatedProcessDoesNotEnterForegroundWhenIdleAndSurvivesTaskRemoval() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val component = android.content.ComponentName(app, LocalCallListenerService::class.java)
         val serviceInfo = app.packageManager.getServiceInfo(component, 0)
@@ -354,17 +354,34 @@ class LocalCallEngineTest {
 
         val controller = org.robolectric.Robolectric.buildService(LocalCallListenerService::class.java)
         val service = controller.create().get()
+        val shadowService = org.robolectric.Shadows.shadowOf(service)
         val startResult = service.onStartCommand(android.content.Intent(LocalCallIpc.ACTION_START_LISTENER), 0, 1)
         assertEquals(android.app.Service.START_STICKY, startResult)
+        assertEquals(null, shadowService.lastForegroundNotification)
+
         service.onTaskRemoved(android.content.Intent())
+        assertEquals(null, shadowService.lastForegroundNotification)
+
+        val jobScheduler = app.getSystemService(android.app.job.JobScheduler::class.java)
+        val pendingJobs = jobScheduler.allPendingJobs
+        assertTrue(pendingJobs.any { it.id == LocalCallKeepAliveJobService.JOB_ID_PERIODIC })
+        assertTrue(pendingJobs.any { it.id == LocalCallKeepAliveJobService.JOB_ID_RESTART })
+        assertTrue(pendingJobs.any { it.id == LocalCallKeepAliveJobService.JOB_ID_EXPEDITED_RESTART })
+
+        val alarmManager = app.getSystemService(android.app.AlarmManager::class.java)
+        assertTrue(org.robolectric.Shadows.shadowOf(alarmManager).scheduledAlarms.size >= 2)
+
         assertEquals(android.app.Service.START_STICKY, service.onStartCommand(android.content.Intent(LocalCallIpc.ACTION_WATCHDOG_PING), 0, 2))
+        assertEquals(android.app.Service.START_STICKY, service.onStartCommand(null, 0, 3))
 
         val nm = app.getSystemService(android.app.NotificationManager::class.java)
-        val silentChannel = nm.getNotificationChannel("sufer_local_listener_silent_v2")
-        assertEquals(android.app.NotificationManager.IMPORTANCE_NONE, silentChannel?.importance)
+        assertEquals(null, nm.getNotificationChannel("sufer_local_listener_silent_v2"))
         assertEquals(null, nm.getNotificationChannel("sufer_local_call_listener"))
+        assertTrue(nm.activeNotifications.isEmpty())
 
         controller.destroy()
+        val broadcasts = org.robolectric.Shadows.shadowOf(app).broadcastIntents
+        assertTrue(broadcasts.any { it.action == LocalCallIpc.ACTION_RESTART_LISTENER })
     }
 
     @Test
@@ -412,10 +429,20 @@ class LocalCallEngineTest {
         assertEquals(null, shadowApp.nextStartedService)
 
         prefs.edit().putBoolean(LocalCallIpc.PREF_BG_ENABLED, true).commit()
-        receiver.onReceive(app, android.content.Intent(android.content.Intent.ACTION_BOOT_COMPLETED))
-        val started = shadowApp.nextStartedService
-        assertEquals(LocalCallListenerService::class.java.name, started?.component?.className)
-        assertEquals(LocalCallIpc.ACTION_START_LISTENER, started?.action)
+        listOf(
+            android.content.Intent.ACTION_BOOT_COMPLETED,
+            android.content.Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            android.content.Intent.ACTION_MY_PACKAGE_REPLACED,
+            android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED,
+            android.telecom.TelecomManager.ACTION_DEFAULT_DIALER_CHANGED,
+            LocalCallIpc.ACTION_RESTART_LISTENER
+        ).forEach { action ->
+            receiver.onReceive(app, android.content.Intent(action))
+            val started = shadowApp.nextStartedService
+            assertEquals(LocalCallListenerService::class.java.name, started?.component?.className)
+            assertEquals(LocalCallIpc.ACTION_START_LISTENER, started?.action)
+            assertFalse(prefs.getBoolean(LocalCallIpc.PREF_BG_BLOCKED_BY_OS, true))
+        }
     }
 
     @Test
@@ -487,5 +514,74 @@ class LocalCallEngineTest {
             caller.release()
             receiver.release()
         }
+    }
+
+    @Test
+    fun dualSimEngine_acceptsIncomingWifiCallAddressedToSim2() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val caller = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        val receiver = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        caller.setSelfPhoneNumber("+91 9000011111")
+        receiver.setSelfPhoneNumbers(listOf("+91 9876543210", "+91 9123456780"))
+
+        val ringLatch = java.util.concurrent.CountDownLatch(1)
+        receiver.onIncomingLocalRing = { ringLatch.countDown() }
+
+        val serverSocket = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val acceptFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit<java.net.Socket> {
+                serverSocket.accept()
+            }
+            val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
+            val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
+
+            receiver.attachConnectedSocket(
+                callId = "rx_sim2",
+                transport = LocalCallTransport.WIFI_LAN,
+                tcpSocket = acceptedSocket,
+                btSocket = null,
+                peerName = "Local Caller",
+                phoneNumber = "127.0.0.1",
+                outgoing = false
+            )
+            caller.attachConnectedSocket(
+                callId = "tx_sim2",
+                transport = LocalCallTransport.WIFI_LAN,
+                tcpSocket = clientSocket,
+                btSocket = null,
+                peerName = "Dual SIM Peer",
+                phoneNumber = "+91 9123456780",
+                outgoing = true
+            )
+
+            assertTrue("Receiver should ring when caller dials SIM 2", ringLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            caller.endLocalCall()
+        } finally {
+            runCatching { serverSocket.close() }
+            caller.release()
+            receiver.release()
+        }
+    }
+
+    @Test
+    fun keepAliveJobService_restartsListenerWithoutForegroundWhenEnabled() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApp = org.robolectric.Shadows.shadowOf(app)
+        val prefs = app.getSharedPreferences(LocalCallIpc.PREFS_NAME, android.content.Context.MODE_PRIVATE)
+
+        val jobController = org.robolectric.Robolectric.buildService(LocalCallKeepAliveJobService::class.java)
+        val jobService = jobController.create().get()
+
+        prefs.edit().putBoolean(LocalCallIpc.PREF_BG_ENABLED, false).commit()
+        assertFalse(jobService.onStartJob(null))
+        assertEquals(null, shadowApp.nextStartedService)
+
+        prefs.edit().putBoolean(LocalCallIpc.PREF_BG_ENABLED, true).commit()
+        assertFalse(jobService.onStartJob(null))
+        val started = shadowApp.nextStartedService
+        assertEquals(LocalCallListenerService::class.java.name, started?.component?.className)
+        assertEquals(LocalCallIpc.ACTION_WATCHDOG_PING, started?.action)
+
+        jobController.destroy()
     }
 }

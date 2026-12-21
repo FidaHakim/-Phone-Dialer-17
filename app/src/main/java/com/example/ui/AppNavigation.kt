@@ -129,6 +129,7 @@ fun DialerAppRoot(
     val isStandaloneTranslatorOpen by viewModel.isStandaloneTranslatorOpen.collectAsStateWithLifecycle()
     val localCallSetupPrompt by viewModel.localCallSetupPrompt.collectAsStateWithLifecycle()
     val registeredLocalPeers by viewModel.registeredLocalPeers.collectAsStateWithLifecycle()
+    val registeredSimNumbers by viewModel.registeredSimNumbers.collectAsStateWithLifecycle()
 
     val localCallPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -172,18 +173,29 @@ fun DialerAppRoot(
         }
     }
 
+    var pendingBatteryOptOnboarding by rememberSaveable { mutableStateOf(false) }
+
     val roleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         resumeTick++
         viewModel.refreshSystemRoles()
         viewModel.syncDeviceData()
+        if (pendingBatteryOptOnboarding) {
+            pendingBatteryOptOnboarding = false
+            if (!LockscreenDialerHelper.isIgnoringBatteryOptimizations(context)) {
+                LockscreenDialerHelper.openBatteryOptimizationSettings(context)
+            }
+        }
     }
 
     val initialPermissionsPrompted by viewModel.initialPermissionsPrompted.collectAsStateWithLifecycle()
     val firstInstallPermissions = remember {
         buildList {
             add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                add(Manifest.permission.READ_PHONE_NUMBERS)
+            }
             add(Manifest.permission.CALL_PHONE)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 add(Manifest.permission.ANSWER_PHONE_CALLS)
@@ -210,6 +222,11 @@ fun DialerAppRoot(
         if (granted) {
             viewModel.refreshSystemRoles()
             val prevPerm = firstInstallPermissions.getOrNull(currentPermIndex)
+            if (prevPerm == Manifest.permission.READ_PHONE_STATE ||
+                prevPerm == Manifest.permission.READ_PHONE_NUMBERS
+            ) {
+                viewModel.autoRegisterSimNumbers()
+            }
             if (prevPerm == Manifest.permission.READ_CONTACTS || prevPerm == Manifest.permission.READ_CALL_LOG) {
                 viewModel.syncDeviceData()
             }
@@ -227,8 +244,12 @@ fun DialerAppRoot(
         } else {
             viewModel.markInitialPermissionsPrompted()
             viewModel.syncDeviceData()
-            TelecomCallBridge.buildDefaultDialerIntent(context)?.let { intent ->
-                roleLauncher.launch(intent)
+            val dialerIntent = TelecomCallBridge.buildDefaultDialerIntent(context)
+            if (dialerIntent != null) {
+                pendingBatteryOptOnboarding = true
+                roleLauncher.launch(dialerIntent)
+            } else if (!LockscreenDialerHelper.isIgnoringBatteryOptimizations(context)) {
+                LockscreenDialerHelper.openBatteryOptimizationSettings(context)
             }
         }
     }
@@ -256,8 +277,12 @@ fun DialerAppRoot(
             } else {
                 viewModel.markInitialPermissionsPrompted()
                 viewModel.syncDeviceData()
-                TelecomCallBridge.buildDefaultDialerIntent(context)?.let { intent ->
-                    roleLauncher.launch(intent)
+                val dialerIntent = TelecomCallBridge.buildDefaultDialerIntent(context)
+                if (dialerIntent != null) {
+                    pendingBatteryOptOnboarding = true
+                    roleLauncher.launch(dialerIntent)
+                } else if (!LockscreenDialerHelper.isIgnoringBatteryOptimizations(context)) {
+                    LockscreenDialerHelper.openBatteryOptimizationSettings(context)
                 }
             }
         }
@@ -381,6 +406,7 @@ fun DialerAppRoot(
                     unknownAnalysisState = unknownAnalysisState,
                     identifiedCallers = identifiedCallers,
                     activeSimCount = activeSimCount,
+                    registeredSimNumbers = registeredSimNumbers,
                     onSelectTab = viewModel::selectTab,
                     onSelectRecentsFilter = viewModel::setRecentsFilter,
                     onToggleDialpad = viewModel::toggleDialpad,
@@ -483,7 +509,8 @@ fun DialerAppRoot(
                             viewModel.startLocalCall(name, number)
                         },
                         registeredPeers = registeredLocalPeers,
-                        selfPhoneNumber = settings.myPhoneNumber,
+                        selfPhoneNumber = registeredSimNumbers.joinToString(" · ") { it.phoneNumber }
+                            .ifBlank { settings.myPhoneNumber },
                         onRefreshRegisteredDevices = viewModel::refreshLocalRegisteredPeers,
                         onSaveSelfPhoneNumber = viewModel::registerSelfLocalCallNumber
                     )
@@ -550,7 +577,8 @@ fun DialerAppRoot(
                     onNavigateAdvanced = { navController.navigate(DialerRoutes.ADVANCED) },
                     onNavigateCarrierFeatures = { navController.navigate(DialerRoutes.CARRIER) },
                     onNavigateAbout = { navController.navigate(DialerRoutes.ABOUT) },
-                    onNavigateAiFeatures = { navController.navigate(DialerRoutes.AI_FEATURES) }
+                    onNavigateAiFeatures = { navController.navigate(DialerRoutes.AI_FEATURES) },
+                    registeredSimNumbers = registeredSimNumbers
                 )
             }
 
@@ -605,7 +633,9 @@ fun DialerAppRoot(
                     onBack = { navController.popBackStack() },
                     onSelectDefaultSim = viewModel::updateDefaultSimSlot,
                     onToggleSetting = viewModel::updateSettingBoolean,
-                    onSaveSelfPhoneNumber = viewModel::registerSelfLocalCallNumber
+                    onSaveSelfPhoneNumber = viewModel::registerSelfLocalCallNumber,
+                    registeredSimNumbers = registeredSimNumbers,
+                    onRefreshRegisteredSims = viewModel::autoRegisterSimNumbers
                 )
             }
 
@@ -918,13 +948,17 @@ fun DialerAppRoot(
         }
 
         localCallSetupPrompt?.let { prompt ->
+            val firstRegistered = registeredSimNumbers.firstOrNull()?.phoneNumber.orEmpty()
             val initialSelfNumber = prompt.selfPhoneNumber.ifBlank {
-                settings.myPhoneNumber.ifBlank { LocalPeerIdentity.getSelfPhoneNumber(context) }
+                firstRegistered.ifBlank {
+                    settings.myPhoneNumber.ifBlank { LocalPeerIdentity.getSelfPhoneNumber(context) }
+                }
             }
             var enteredSelfNumber by remember(prompt.contactName, prompt.phoneNumber, initialSelfNumber) {
                 mutableStateOf(initialSelfNumber)
             }
-            val selfNumberValid = LocalPeerIdentity.hashPhoneDigits(enteredSelfNumber).isNotEmpty()
+            val selfNumberValid = LocalPeerIdentity.hashPhoneDigits(enteredSelfNumber).isNotEmpty() ||
+                registeredSimNumbers.isNotEmpty()
             val targetHash = remember(prompt.phoneNumber) {
                 LocalPeerIdentity.hashPhoneDigits(prompt.phoneNumber)
             }
@@ -934,7 +968,7 @@ fun DialerAppRoot(
                 containerColor = Color.White,
                 title = {
                     Text(
-                        text = if (prompt.requiresNumberSetup) {
+                        text = if (prompt.requiresNumberSetup && registeredSimNumbers.isEmpty()) {
                             "Number Verification (${prompt.contactName})"
                         } else {
                             "Local Call (${prompt.contactName})"
@@ -975,7 +1009,33 @@ fun DialerAppRoot(
                                 )
                             }
                         }
-                        if (prompt.requiresNumberSetup || initialSelfNumber.isBlank()) {
+                        if (registeredSimNumbers.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFF3F8F4),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                androidx.compose.foundation.layout.Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "This device's registered SIM(s)",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF476252)
+                                    )
+                                    Text(
+                                        text = registeredSimNumbers.joinToString(" · ") { sim ->
+                                            if (sim.isManualFallback) sim.phoneNumber else "SIM ${sim.slot}: ${sim.phoneNumber}"
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DialerGreenDark
+                                    )
+                                }
+                            }
+                        }
+                        if (prompt.requiresNumberSetup && registeredSimNumbers.isEmpty() && initialSelfNumber.isBlank()) {
                             OutlinedTextField(
                                 value = enteredSelfNumber,
                                 onValueChange = { enteredSelfNumber = it.take(24) },

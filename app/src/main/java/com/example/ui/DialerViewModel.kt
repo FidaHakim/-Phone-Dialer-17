@@ -291,6 +291,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     val localCallSetupPrompt: StateFlow<LocalCallSetupPrompt?> = _localCallSetupPrompt.asStateFlow()
     private val _registeredLocalPeers = MutableStateFlow<List<LocalPeerDevice>>(emptyList())
     val registeredLocalPeers: StateFlow<List<LocalPeerDevice>> = _registeredLocalPeers.asStateFlow()
+    private val _registeredSimNumbers = MutableStateFlow<List<com.example.localcall.RegisteredSimNumber>>(
+        LocalPeerIdentity.getRegisteredSimNumbers(application)
+    )
+    val registeredSimNumbers: StateFlow<List<com.example.localcall.RegisteredSimNumber>> =
+        _registeredSimNumbers.asStateFlow()
     private val _remoteVideoFrame = MutableStateFlow<ImageBitmap?>(null)
     val remoteVideoFrame: StateFlow<ImageBitmap?> = _remoteVideoFrame.asStateFlow()
     @Volatile
@@ -1005,13 +1010,15 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             level = s.aiNoiseLevel,
             preset = s.aiVoiceExtrasPreset
         )
-        val selfPhone = s.myPhoneNumber.ifBlank {
-            com.example.ai.LiveTranslationSyncBridge.resolveLocalSimNumber(getApplication())
-        }.ifBlank {
-            LocalPeerIdentity.getSelfPhoneNumber(getApplication())
+        val autoRegistered = autoRegisterSimNumbersSync()
+        val selfNumbers = autoRegistered.map { it.phoneNumber }.ifEmpty {
+            listOfNotNull(
+                settings.value.myPhoneNumber.takeIf { it.isNotBlank() },
+                LocalPeerIdentity.getSelfPhoneNumber(getApplication()).takeIf { it.isNotBlank() }
+            )
         }
-        if (selfPhone.isNotBlank()) {
-            client.setSelfPhoneNumber(selfPhone)
+        if (selfNumbers.isNotEmpty()) {
+            client.setSelfPhoneNumbers(selfNumbers)
         }
         client.startPassiveListeners(keepBackgroundAlive = s.localCallBackgroundService)
         if (localCallStreamsStarted) return
@@ -1160,14 +1167,48 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         LocalPeerIdentity.saveSelfPhoneNumber(getApplication(), clean)
+        val merged = LocalPeerIdentity.autoRegisterDeviceSimNumbers(getApplication(), manualOverride = clean)
+        _registeredSimNumbers.value = merged
+        val allNumbers = merged.map { it.phoneNumber }.ifEmpty { listOf(clean) }
         ensureLocalCallEngineStarted()
-        localCallClient.setSelfPhoneNumber(clean)
+        localCallClient.setSelfPhoneNumbers(allNumbers)
         localCallClient.refreshRegisteredPeers()
         viewModelScope.launch {
             settingsStore.updateTranslationSyncIdentity(clean, settings.value.translationPairCode)
         }
-        _statusBanner.value = "Saved your Local Call number"
+        _statusBanner.value = if (merged.size > 1) {
+            "Saved & registered ${merged.size} numbers for Local Calls"
+        } else {
+            "Saved your Local Call number"
+        }
         return true
+    }
+
+    fun autoRegisterSimNumbers() {
+        viewModelScope.launch(Dispatchers.IO) {
+            autoRegisterSimNumbersSync()
+        }
+    }
+
+    private fun autoRegisterSimNumbersSync(): List<com.example.localcall.RegisteredSimNumber> {
+        val app = getApplication<Application>()
+        val manualFallback = _settings.value.myPhoneNumber.trim()
+        val registered = LocalPeerIdentity.autoRegisterDeviceSimNumbers(app, manualOverride = manualFallback)
+        if (registered.isNotEmpty()) {
+            _registeredSimNumbers.value = registered
+            val allNums = registered.map { it.phoneNumber }
+            if (localCallClientDelegate.isInitialized()) {
+                localCallClient.setSelfPhoneNumbers(allNums)
+            }
+            val primarySim = registered.firstOrNull { !it.isManualFallback }?.phoneNumber
+                ?: registered.firstOrNull()?.phoneNumber.orEmpty()
+            if (manualFallback.isBlank() && primarySim.isNotBlank()) {
+                viewModelScope.launch {
+                    settingsStore.updateTranslationSyncIdentity(primarySim, _settings.value.translationPairCode)
+                }
+            }
+        }
+        return registered
     }
 
     fun refreshLocalRegisteredPeers() {
@@ -1276,6 +1317,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             _isDefaultDialerState.value = TelecomCallBridge.isDefaultDialer(app)
             _isCallScreeningState.value = TelecomCallBridge.isCallScreeningActive(app)
             _activeSimCountState.value = TelecomCallBridge.getActiveSimCount(app)
+            autoRegisterSimNumbersSync()
         }
     }
 

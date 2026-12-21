@@ -97,6 +97,7 @@ import com.example.data.local.BlockedNumberEntity
 import com.example.data.local.ContactEntity
 import com.example.data.preferences.CallerIdDisplayMode
 import com.example.data.preferences.DialerSettingsState
+import com.example.telecom.LockscreenDialerHelper
 import com.example.ui.NoiseAiAdviceState
 import com.example.ui.UnknownIdAnalysisState
 import com.example.ui.components.SettingsTopBar
@@ -1125,7 +1126,8 @@ fun CallerIdDisplayScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                } else if (!isIgnoringBatteryOpt) {
+                                }
+                                if (!isIgnoringBatteryOpt) {
                                     OutlinedButton(
                                         onClick = onOpenBatterySettings,
                                         shape = RoundedCornerShape(12.dp),
@@ -1359,7 +1361,7 @@ fun AdvancedSettingsScreen(
                             subtitle = if (isIgnoringBatteryOpt) {
                                 "Allowed — service stays awake during deep sleep"
                             } else {
-                                "Tap to allow background execution when screen is off"
+                                "Required on Android 13 so Local Call restarts after clearing all apps"
                             },
                             trailingValue = if (isIgnoringBatteryOpt) "On" else "Allow",
                             testTag = "nav_local_call_battery_opt",
@@ -1375,6 +1377,17 @@ fun AdvancedSettingsScreen(
                                 }
                             }
                         )
+                        if (LockscreenDialerHelper.isTranssionInfinixDevice()) {
+                            SettingsNavigationRow(
+                                title = "Infinix Auto-Start (Keep Alive on Clear All)",
+                                subtitle = "Enable Auto-start in Phone Master so incoming local calls restart after closing all apps.",
+                                trailingValue = "Open",
+                                testTag = "nav_infinix_autostart_adv",
+                                onClick = {
+                                    LockscreenDialerHelper.openTranssionAutostartSettings(context)
+                                }
+                            )
+                        }
                     }
                 }
             }
