@@ -584,4 +584,64 @@ class LocalCallEngineTest {
 
         jobController.destroy()
     }
+
+    @Test
+    fun unansweredIncomingLocalCall_timesOutAutomaticallyAndClearsSession() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val caller = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        val receiver = LocalCallEngine(app, FakeLocalEnv(wifi = true, btOn = false, micPerm = false))
+        caller.ringTimeoutMs = 5_000L
+        receiver.ringTimeoutMs = 350L
+        caller.setSelfPhoneNumber("+15550111")
+        receiver.setSelfPhoneNumber("+15550192")
+
+        val ringLatch = java.util.concurrent.CountDownLatch(1)
+        receiver.onIncomingLocalRing = { ringLatch.countDown() }
+
+        val serverSocket = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val acceptFuture = java.util.concurrent.Executors.newSingleThreadExecutor().submit<java.net.Socket> {
+                serverSocket.accept()
+            }
+            val clientSocket = java.net.Socket("127.0.0.1", serverSocket.localPort)
+            val acceptedSocket = acceptFuture.get(3, java.util.concurrent.TimeUnit.SECONDS)
+
+            assertTrue(
+                receiver.attachConnectedSocket(
+                    callId = "rx_timeout",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = acceptedSocket,
+                    btSocket = null,
+                    peerName = "Local Wi-Fi Caller",
+                    phoneNumber = "127.0.0.1",
+                    outgoing = false
+                )
+            )
+            assertTrue(
+                caller.attachConnectedSocket(
+                    callId = "tx_timeout",
+                    transport = LocalCallTransport.WIFI_LAN,
+                    tcpSocket = clientSocket,
+                    btSocket = null,
+                    peerName = "Ammu 2",
+                    phoneNumber = "+15550192",
+                    outgoing = true
+                )
+            )
+
+            assertTrue("Receiver never entered RINGING", ringLatch.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            val timeoutDeadline = System.currentTimeMillis() + 3_000L
+            while (System.currentTimeMillis() < timeoutDeadline &&
+                (receiver.session.value != null || caller.session.value != null)
+            ) {
+                Thread.sleep(25L)
+            }
+            assertEquals(null, receiver.session.value)
+            assertEquals(null, caller.session.value)
+        } finally {
+            runCatching { serverSocket.close() }
+            caller.release()
+            receiver.release()
+        }
+    }
 }

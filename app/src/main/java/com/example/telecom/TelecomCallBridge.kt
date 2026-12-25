@@ -66,6 +66,9 @@ data class TelecomCallSnapshot(
     val operatorName: String? = null
 )
 
+fun TelecomCallSnapshot?.isAlive(): Boolean =
+    this != null && status != TelecomCallStatus.NONE && status != TelecomCallStatus.DISCONNECTED
+
 object TelecomCallBridge {
     private val _snapshot = MutableStateFlow<TelecomCallSnapshot?>(null)
     val snapshot: StateFlow<TelecomCallSnapshot?> = _snapshot.asStateFlow()
@@ -105,6 +108,9 @@ object TelecomCallBridge {
             runCatching { call.stopDtmfTone() }
         }
         activeDtmfCall = null
+    }
+    private val disconnectedCleanupRunnable = Runnable {
+        clearDisconnectedCallsIfIdle()
     }
 
     private val callCallback = object : Call.Callback() {
@@ -257,7 +263,31 @@ object TelecomCallBridge {
     }
 
     @Synchronized
+    private fun clearDisconnectedCallsIfIdle() {
+        val hasLiveCall = trackedCalls.any { call ->
+            val st = getCallState(call)
+            st != Call.STATE_DISCONNECTED && st != Call.STATE_DISCONNECTING
+        }
+        if (hasLiveCall) return
+        val iter = trackedCalls.iterator()
+        var removedAny = false
+        while (iter.hasNext()) {
+            val call = iter.next()
+            val st = getCallState(call)
+            if (st == Call.STATE_DISCONNECTED || st == Call.STATE_DISCONNECTING) {
+                runCatching { call.unregisterCallback(callCallback) }
+                iter.remove()
+                removedAny = true
+            }
+        }
+        if (removedAny) {
+            publishAll()
+        }
+    }
+
+    @Synchronized
     private fun publishAll() {
+        mainHandler.removeCallbacks(disconnectedCleanupRunnable)
         if (trackedCalls.isEmpty()) {
             latestMuteState = null
             latestEndpoint = null
@@ -284,6 +314,9 @@ object TelecomCallBridge {
             Call.STATE_HOLDING -> TelecomCallStatus.HOLDING
             Call.STATE_DISCONNECTED, Call.STATE_DISCONNECTING -> TelecomCallStatus.DISCONNECTED
             else -> TelecomCallStatus.DIALING
+        }
+        if (mappedStatus == TelecomCallStatus.DISCONNECTED) {
+            mainHandler.postDelayed(disconnectedCleanupRunnable, DISCONNECTED_CLEANUP_DELAY_MS)
         }
 
         @Suppress("DEPRECATION")
@@ -867,4 +900,6 @@ object TelecomCallBridge {
         "976" to "MN",
         "977" to "NP"
     )
+
+    private const val DISCONNECTED_CLEANUP_DELAY_MS = 500L
 }

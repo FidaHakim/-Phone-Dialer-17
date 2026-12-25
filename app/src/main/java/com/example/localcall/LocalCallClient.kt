@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * UI-process IPC client for [LocalCallListenerService] running in `android:process=":localcall"`.
@@ -43,6 +46,9 @@ class LocalCallClient(private val context: Context) {
 
     private val _session = MutableStateFlow<LocalCallSessionState?>(null)
     val session: StateFlow<LocalCallSessionState?> = _session.asStateFlow()
+
+    private val _sessionSyncEpoch = MutableStateFlow(0)
+    val sessionSyncEpoch: StateFlow<Int> = _sessionSyncEpoch.asStateFlow()
 
     private val _setupPrompt = MutableStateFlow<LocalCallSetupPrompt?>(null)
     val setupPrompt: StateFlow<LocalCallSetupPrompt?> = _setupPrompt.asStateFlow()
@@ -72,8 +78,12 @@ class LocalCallClient(private val context: Context) {
     private var lastNoiseLevelName: String = NoiseSuppressionLevel.STRONG.name
     @Volatile
     private var lastVoicePresetName: String = VoiceExtrasPreset.NATURAL.name
-    @Volatile
-    private var decodingFrame: Boolean = false
+    private val pendingVideoFrame = AtomicReference<ByteArray?>(null)
+    private val videoDecodeRunning = AtomicBoolean(false)
+    private val crispDecodeOptions = BitmapFactory.Options().apply {
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inScaled = false
+    }
 
     private val pendingQueue = ArrayDeque<Pair<Int, Bundle>>()
 
@@ -84,7 +94,9 @@ class LocalCallClient(private val context: Context) {
                 LocalCallIpc.EVENT_SESSION_STATE -> {
                     val decoded = LocalCallIpc.decodeSession(data)
                     _session.value = decoded
+                    _sessionSyncEpoch.value = _sessionSyncEpoch.value + 1
                     if (decoded == null || !decoded.isRemoteVideoEnabled) {
+                        pendingVideoFrame.set(null)
                         _remoteVideoFrame.value = null
                     }
                 }
@@ -100,20 +112,11 @@ class LocalCallClient(private val context: Context) {
                 LocalCallIpc.EVENT_REMOTE_VIDEO_FRAME -> {
                     val bytes = data.getByteArray(LocalCallIpc.KEY_VIDEO_FRAME)
                     if (bytes == null || bytes.isEmpty()) {
+                        pendingVideoFrame.set(null)
                         _remoteVideoFrame.value = null
-                    } else if (!decodingFrame) {
-                        decodingFrame = true
-                        decodeScope.launch {
-                            try {
-                                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bmp != null) {
-                                    _remoteVideoFrame.value = bmp.asImageBitmap()
-                                }
-                            } catch (_: Throwable) {
-                            } finally {
-                                decodingFrame = false
-                            }
-                        }
+                    } else {
+                        pendingVideoFrame.set(bytes)
+                        scheduleVideoDecode()
                     }
                 }
                 LocalCallIpc.EVENT_REMOTE_TRANSLATION -> {
@@ -162,6 +165,8 @@ class LocalCallClient(private val context: Context) {
             isBound = false
         }
     }
+
+    fun isServiceConnected(): Boolean = serviceMessenger != null
 
     fun startPassiveListeners(keepBackgroundAlive: Boolean = true) {
         val intent = Intent(appContext, LocalCallListenerService::class.java).apply {
@@ -355,7 +360,36 @@ class LocalCallClient(private val context: Context) {
         )
     }
 
+    private fun scheduleVideoDecode() {
+        if (!videoDecodeRunning.compareAndSet(false, true)) return
+        decodeScope.launch {
+            try {
+                while (true) {
+                    val nextBytes = pendingVideoFrame.getAndSet(null) ?: break
+                    try {
+                        val bmp = BitmapFactory.decodeByteArray(
+                            nextBytes,
+                            0,
+                            nextBytes.size,
+                            crispDecodeOptions
+                        )
+                        if (bmp != null) {
+                            _remoteVideoFrame.value = bmp.asImageBitmap()
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            } finally {
+                videoDecodeRunning.set(false)
+                if (pendingVideoFrame.get() != null) {
+                    scheduleVideoDecode()
+                }
+            }
+        }
+    }
+
     fun endLocalCall(reason: String? = null) {
+        pendingVideoFrame.set(null)
         _remoteVideoFrame.value = null
         sendCommand(
             LocalCallIpc.MSG_END_CALL,
@@ -364,6 +398,7 @@ class LocalCallClient(private val context: Context) {
     }
 
     fun unbindKeepingServiceAlive() {
+        pendingVideoFrame.set(null)
         _remoteVideoFrame.value = null
         runCatching { decodeScope.cancel() }
         if (serviceMessenger != null) {

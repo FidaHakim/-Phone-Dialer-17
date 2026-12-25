@@ -34,14 +34,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.data.preferences.CallerIdDisplayMode
 import com.example.localcall.LocalCallIpc
 import com.example.telecom.CallNotificationHelper
 import com.example.telecom.TelecomCallBridge
+import com.example.telecom.isAlive
 import com.example.ui.components.IncomingCallOverlay
 import com.example.ui.screens.InCallScreen
 import com.example.ui.theme.AiDialerTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 /**
  * Isolated WhatsApp-style standalone Call Activity (`taskAffinity="com.sufer.callservice.callui"`).
@@ -55,10 +59,11 @@ class CallSessionActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private var uiWakeLock: PowerManager.WakeLock? = null
 
+    private var sawLiveCallSession: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        applyCallWakeAndLockscreenFlags()
         enableHighestRefreshRate()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -69,18 +74,49 @@ class CallSessionActivity : ComponentActivity() {
         viewModel.ensureCallSessionUiReady()
         handleCallIntent(intent)
 
+        if (isCallCurrentlyLive() || isWakeIntentForPendingCall(intent)) {
+            if (isCallCurrentlyLive()) {
+                sawLiveCallSession = true
+            }
+            applyCallWakeAndLockscreenFlags()
+        } else {
+            clearCallWakeAndLockscreenFlags()
+        }
+
+        // Observe across CREATED -> DESTROYED (even when stopped/behind lockscreen/minimized)
+        // so missed or ended calls ALWAYS clear wake flags and close this window immediately.
+        lifecycleScope.launch {
+            combine(
+                TelecomCallBridge.snapshot,
+                viewModel.incomingCall,
+                viewModel.activeCall,
+                viewModel.localCallSessionSyncEpoch
+            ) { snap, incoming, active, _ ->
+                snap.isAlive() || incoming != null || active != null
+            }.collect { isLive ->
+                if (isLive) {
+                    sawLiveCallSession = true
+                    applyCallWakeAndLockscreenFlags()
+                } else if (sawLiveCallSession) {
+                    closeIsolatedCallTask(removeTask = true)
+                }
+            }
+        }
+
         setContent {
             AiDialerTheme {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
                 val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
                 val telecomSnap by TelecomCallBridge.snapshot.collectAsStateWithLifecycle()
+                val localSyncEpoch by viewModel.localCallSessionSyncEpoch.collectAsStateWithLifecycle()
                 val translatorState by viewModel.translatorState.collectAsStateWithLifecycle()
                 val noiseTelemetry by viewModel.noiseTelemetry.collectAsStateWithLifecycle()
                 val remoteVideoFrame by viewModel.remoteVideoFrame.collectAsStateWithLifecycle()
                 val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
-                var sawSession by remember { mutableStateOf(incomingCall != null || activeCall != null || telecomSnap != null) }
+                val hasLiveSession = incomingCall != null || activeCall != null || telecomSnap.isAlive()
+                var sawSession by remember { mutableStateOf(hasLiveSession) }
 
                 LaunchedEffect(statusBanner) {
                     if (!statusBanner.isNullOrBlank()) {
@@ -89,19 +125,27 @@ class CallSessionActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(incomingCall, activeCall, telecomSnap) {
-                    if (incomingCall != null || activeCall != null || telecomSnap != null) {
+                LaunchedEffect(hasLiveSession, telecomSnap?.status, localSyncEpoch) {
+                    if (hasLiveSession) {
                         sawSession = true
-                    } else if (sawSession) {
-                        closeIsolatedCallTask()
+                        sawLiveCallSession = true
+                    } else if (sawSession ||
+                        sawLiveCallSession ||
+                        telecomSnap?.status == com.example.telecom.TelecomCallStatus.DISCONNECTED
+                    ) {
+                        closeIsolatedCallTask(removeTask = true)
                     } else {
                         // Brief grace window for IPC/Telecom state binding when cold-started from lockscreen
+                        val localConfirmedEmpty = intent?.action == LocalCallIpc.ACTION_OPEN_LOCAL_CALL &&
+                            viewModel.isLocalCallServiceConnected() &&
+                            !viewModel.hasActiveOrRingingLocalSession()
+                        if (localConfirmedEmpty) {
+                            closeIsolatedCallTask(removeTask = true)
+                            return@LaunchedEffect
+                        }
                         delay(2600L)
-                        if (viewModel.incomingCall.value == null &&
-                            viewModel.activeCall.value == null &&
-                            TelecomCallBridge.snapshot.value == null
-                        ) {
-                            closeIsolatedCallTask()
+                        if (!isCallCurrentlyLive()) {
+                            closeIsolatedCallTask(removeTask = true)
                         }
                     }
                 }
@@ -232,26 +276,51 @@ class CallSessionActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        applyCallWakeAndLockscreenFlags()
         enableHighestRefreshRate()
         handleCallIntent(intent)
+        if (isCallCurrentlyLive() || isWakeIntentForPendingCall(intent)) {
+            if (isCallCurrentlyLive()) {
+                sawLiveCallSession = true
+            }
+            applyCallWakeAndLockscreenFlags()
+        } else {
+            clearCallWakeAndLockscreenFlags()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        TelecomCallBridge.setCallUiInForeground(true)
-        applyCallWakeAndLockscreenFlags()
+        if (isCallCurrentlyLive()) {
+            sawLiveCallSession = true
+            TelecomCallBridge.setCallUiInForeground(true)
+            applyCallWakeAndLockscreenFlags()
+        } else if (sawLiveCallSession) {
+            closeIsolatedCallTask(removeTask = true)
+        } else {
+            TelecomCallBridge.setCallUiInForeground(false)
+            if (!isWakeIntentForPendingCall(intent)) {
+                clearCallWakeAndLockscreenFlags()
+            }
+        }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        applyCallWakeAndLockscreenFlags()
+        if (isCallCurrentlyLive() || (!sawLiveCallSession && isWakeIntentForPendingCall(intent))) {
+            applyCallWakeAndLockscreenFlags()
+        } else {
+            clearCallWakeAndLockscreenFlags()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyCallWakeAndLockscreenFlags()
+            if (isCallCurrentlyLive() || (!sawLiveCallSession && isWakeIntentForPendingCall(intent))) {
+                applyCallWakeAndLockscreenFlags()
+            } else {
+                clearCallWakeAndLockscreenFlags()
+            }
             enableHighestRefreshRate()
         }
     }
@@ -264,7 +333,7 @@ class CallSessionActivity : ComponentActivity() {
 
     override fun onDestroy() {
         TelecomCallBridge.setCallUiInForeground(false)
-        releaseUiWakeLock()
+        clearCallWakeAndLockscreenFlags()
         super.onDestroy()
     }
 
@@ -303,6 +372,37 @@ class CallSessionActivity : ComponentActivity() {
         ensureScreenAwakeIfOff()
     }
 
+    private fun isCallCurrentlyLive(): Boolean {
+        return viewModel.incomingCall.value != null ||
+            viewModel.activeCall.value != null ||
+            TelecomCallBridge.snapshot.value.isAlive()
+    }
+
+    private fun isWakeIntentForPendingCall(intent: Intent?): Boolean {
+        return when (intent?.action) {
+            LocalCallIpc.ACTION_OPEN_LOCAL_CALL,
+            LocalCallIpc.ACTION_ANSWER_LOCAL_CALL,
+            CallNotificationHelper.ACTION_OPEN_TELECOM_CALL,
+            CallNotificationHelper.ACTION_ANSWER_TELECOM_CALL -> true
+            else -> false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun clearCallWakeAndLockscreenFlags() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        }
+        window.clearFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON
+        )
+        releaseUiWakeLock()
+    }
+
     @Suppress("DEPRECATION")
     private fun ensureScreenAwakeIfOff() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
@@ -310,8 +410,7 @@ class CallSessionActivity : ComponentActivity() {
         runCatching {
             val wl = uiWakeLock ?: pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP,
                 "com.sufer.callservice:CallSessionWake"
             ).apply { setReferenceCounted(false) }.also { uiWakeLock = it }
             wl.acquire(10_000L)
@@ -352,6 +451,7 @@ class CallSessionActivity : ComponentActivity() {
     }
 
     private fun closeIsolatedCallTask(removeTask: Boolean = true) {
+        clearCallWakeAndLockscreenFlags()
         if (isFinishing || isDestroyed) return
         if (removeTask) {
             runCatching { finishAndRemoveTask() }.onFailure { finish() }

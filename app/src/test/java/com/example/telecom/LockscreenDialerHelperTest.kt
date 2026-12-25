@@ -212,4 +212,82 @@ class LockscreenDialerHelperTest {
         assertFalse(LockscreenDialerHelper.isNotificationChannelHighImportance(app, lowChannelId))
         assertTrue(LockscreenDialerHelper.isNotificationChannelHighImportance(app, "uncreated_channel"))
     }
+
+    @Test
+    fun callSessionActivity_closesAndClearsKeepScreenOnWhenMissedCallDisconnects() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        TelecomCallBridge.setSnapshotForTesting(
+            TelecomCallSnapshot(
+                phoneNumber = "+919876543210",
+                callerDisplayName = "Mom",
+                status = TelecomCallStatus.RINGING
+            )
+        )
+        val launch = CallNotificationHelper.buildCallSessionIntent(
+            app,
+            CallNotificationHelper.ACTION_OPEN_TELECOM_CALL
+        )
+        val controller = Robolectric.buildActivity(CallSessionActivity::class.java, launch)
+            .create().start().resume()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(activity.isFinishing)
+        assertTrue(
+            (activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        )
+
+        // Remote caller hangs up / missed call -> Telecom emits DISCONNECTED even before onCallRemoved
+        TelecomCallBridge.setSnapshotForTesting(
+            TelecomCallSnapshot(
+                phoneNumber = "+919876543210",
+                callerDisplayName = "Mom",
+                status = TelecomCallStatus.DISCONNECTED
+            )
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            0,
+            activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+        assertTrue(activity.isFinishing)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun mainActivity_clearsKeepScreenOnWhenPopupModeMissedCallDisconnects() {
+        TelecomCallBridge.setSnapshotForTesting(
+            TelecomCallSnapshot(
+                phoneNumber = "+919876543210",
+                callerDisplayName = "Mom",
+                status = TelecomCallStatus.RINGING
+            )
+        )
+        val controller = Robolectric.buildActivity(com.example.MainActivity::class.java)
+            .create().start().resume()
+        val activity = controller.get()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(
+            (activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        )
+
+        TelecomCallBridge.setSnapshotForTesting(
+            TelecomCallSnapshot(
+                phoneNumber = "+919876543210",
+                callerDisplayName = "Mom",
+                status = TelecomCallStatus.DISCONNECTED
+            )
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            0,
+            activity.window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        )
+
+        controller.pause().stop().destroy()
+    }
 }

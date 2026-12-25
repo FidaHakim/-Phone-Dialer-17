@@ -65,7 +65,6 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -1177,8 +1176,6 @@ fun IncomingCallOverlay(
 ) {
     val context = LocalContext.current
     var expandedToFullscreen by remember(incomingCall?.phoneNumber) { mutableStateOf(false) }
-    var fingerprintRetriggerCount by remember(incomingCall?.phoneNumber) { mutableIntStateOf(0) }
-    var fingerprintPromptActive by remember(incomingCall?.phoneNumber) { mutableStateOf(false) }
     var showQuickReplySheet by remember(incomingCall?.phoneNumber) { mutableStateOf(false) }
     var showReminderOptions by remember(incomingCall?.phoneNumber) { mutableStateOf(false) }
     var startOnSpeaker by remember(incomingCall?.phoneNumber) { mutableStateOf(false) }
@@ -1190,43 +1187,31 @@ fun IncomingCallOverlay(
     val showFullscreen = incomingCall != null &&
         (displayMode == CallerIdDisplayMode.FULLSCREEN || expandedToFullscreen)
 
-    val sensorAvailable = remember(showFullscreen, fingerprintAnswerEnabled) {
-        showFullscreen && fingerprintAnswerEnabled && canUseFingerprint(context)
+    val currentOnAnswer by rememberUpdatedState(onAnswer)
+    val currentOnAnswerWithRecord by rememberUpdatedState(onAnswerWithRecord)
+    val currentFingerprintRecordEnabled by rememberUpdatedState(fingerprintRecordEnabled)
+
+    val shouldListenFingerprint = incomingCall != null && fingerprintAnswerEnabled
+    val sensorAvailable = remember(shouldListenFingerprint) {
+        shouldListenFingerprint && canUseFingerprint(context)
     }
 
-    DisposableEffect(showFullscreen, incomingCall?.phoneNumber, fingerprintAnswerEnabled, fingerprintRetriggerCount) {
+    DisposableEffect(incomingCall?.phoneNumber, fingerprintAnswerEnabled, sensorAvailable) {
         var signal: CancellationSignal? = null
-        if (showFullscreen && fingerprintAnswerEnabled && sensorAvailable && incomingCall != null) {
-            fingerprintPromptActive = true
+        if (shouldListenFingerprint && sensorAvailable) {
             signal = startFingerprintCallListener(
                 context = context,
-                title = "Answer Incoming Call",
-                subtitle = if (fingerprintRecordEnabled) {
-                    "Touch fingerprint sensor to answer & record ${incomingCall.callerName}"
-                } else {
-                    "Touch fingerprint sensor to answer ${incomingCall.callerName}"
-                },
                 onAuthenticated = {
-                    fingerprintPromptActive = false
-                    if (fingerprintRecordEnabled) {
-                        onAnswerWithRecord()
+                    if (currentFingerprintRecordEnabled) {
+                        currentOnAnswerWithRecord()
                     } else {
-                        onAnswer()
+                        currentOnAnswer()
                     }
-                },
-                onCancelled = {
-                    fingerprintPromptActive = false
                 }
             )
-            if (signal == null) {
-                fingerprintPromptActive = false
-            }
-        } else {
-            fingerprintPromptActive = false
         }
         onDispose {
             signal?.cancel()
-            fingerprintPromptActive = false
         }
     }
 
@@ -1765,41 +1750,6 @@ fun IncomingCallOverlay(
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium
                                         )
-                                    }
-                                }
-
-                                if (fingerprintAnswerEnabled && sensorAvailable) {
-                                    Surface(
-                                        shape = RoundedCornerShape(20.dp),
-                                        color = if (fingerprintPromptActive) DialerGreen.copy(alpha = 0.28f)
-                                        else Color(0x52111B21),
-                                        border = BorderStroke(
-                                            0.8.dp,
-                                            if (fingerprintPromptActive) DialerGreen else Color.White.copy(alpha = 0.25f)
-                                        ),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .clickable { fingerprintRetriggerCount++ }
-                                            .testTag("incoming_fingerprint_answer")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Fingerprint,
-                                                contentDescription = "Answer with fingerprint",
-                                                tint = DialerGreen,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = if (fingerprintPromptActive) "Touch sensor" else "Fingerprint",
-                                                color = Color.White,
-                                                fontSize = 12.sp
-                                            )
-                                        }
                                     }
                                 }
                             }

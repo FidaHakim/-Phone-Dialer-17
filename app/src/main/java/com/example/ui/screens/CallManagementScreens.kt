@@ -1291,7 +1291,7 @@ fun AdvancedSettingsScreen(
             item {
                 SettingsToggleRow(
                     title = "Answer Calls Using Fingerprint",
-                    subtitle = "When an incoming call is displayed in full screen, you can answer it with your fingerprint.",
+                    subtitle = "Touch your fingerprint sensor to answer incoming pop-up or full-screen calls without showing a fingerprint dialog.",
                     checked = settings.answerUsingFingerprint,
                     testTag = "switch_answer_fingerprint",
                     onCheckedChange = { onToggleSetting("answer_fingerprint", it) }
@@ -1300,7 +1300,7 @@ fun AdvancedSettingsScreen(
             item {
                 SettingsToggleRow(
                     title = "Record Calls Using Fingerprint",
-                    subtitle = "Record Calls Using Fingerprint can be used when receiving a full-screen incoming call.",
+                    subtitle = "Start recording automatically when answering an incoming pop-up or full-screen call with the fingerprint sensor.",
                     checked = settings.recordUsingFingerprint,
                     testTag = "switch_record_fingerprint",
                     onCheckedChange = { onToggleSetting("record_fingerprint", it) }

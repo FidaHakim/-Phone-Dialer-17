@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -128,7 +129,6 @@ fun DialerAppRoot(
     val incomingCall by viewModel.incomingCall.collectAsStateWithLifecycle()
     val isStandaloneTranslatorOpen by viewModel.isStandaloneTranslatorOpen.collectAsStateWithLifecycle()
     val localCallSetupPrompt by viewModel.localCallSetupPrompt.collectAsStateWithLifecycle()
-    val registeredLocalPeers by viewModel.registeredLocalPeers.collectAsStateWithLifecycle()
     val registeredSimNumbers by viewModel.registeredSimNumbers.collectAsStateWithLifecycle()
 
     val localCallPermLauncher = rememberLauncherForActivityResult(
@@ -153,6 +153,7 @@ fun DialerAppRoot(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
+        runCatching { (context as? Activity)?.reportFullyDrawn() }
         viewModel.onFirstFrameRendered()
     }
 
@@ -343,6 +344,20 @@ fun DialerAppRoot(
                 val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
                 val isSearchActive by viewModel.isSearchActive.collectAsStateWithLifecycle()
                 val isVoiceSearching by viewModel.isVoiceSearching.collectAsStateWithLifecycle()
+
+                BackHandler(
+                    enabled = activeCall == null &&
+                        incomingCall == null &&
+                        !isStandaloneTranslatorOpen &&
+                        !isSearchActive &&
+                        selectedTab != MainTab.SPEED_DIAL
+                ) {
+                    if (selectedTab == MainTab.CONTACTS) {
+                        viewModel.selectTab(MainTab.RECENTS)
+                    } else {
+                        (context as? Activity)?.moveTaskToBack(true)
+                    }
+                }
                 val recentsLogs by viewModel.recentsLogsUiState.collectAsStateWithLifecycle()
                 val callLogs = if (selectedTab == MainTab.RECENTS) {
                     viewModel.callLogs.collectAsStateWithLifecycle().value
@@ -355,7 +370,11 @@ fun DialerAppRoot(
                 } else {
                     emptyList()
                 }
-                val contactsUiState by viewModel.contactsTabUiState.collectAsStateWithLifecycle()
+                val contactsUiState = if (selectedTab == MainTab.CONTACTS) {
+                    viewModel.contactsTabUiState.collectAsStateWithLifecycle().value
+                } else {
+                    ContactsTabUiState()
+                }
                 val recordings = if (selectedTab == MainTab.SPEED_DIAL) {
                     viewModel.recordings.collectAsStateWithLifecycle().value
                 } else {
@@ -508,7 +527,7 @@ fun DialerAppRoot(
                         onLocalCall = { name, number ->
                             viewModel.startLocalCall(name, number)
                         },
-                        registeredPeers = registeredLocalPeers,
+                        registeredPeers = viewModel.registeredLocalPeers.collectAsStateWithLifecycle().value,
                         selfPhoneNumber = registeredSimNumbers.joinToString(" · ") { it.phoneNumber }
                             .ifBlank { settings.myPhoneNumber },
                         onRefreshRegisteredDevices = viewModel::refreshLocalRegisteredPeers,
@@ -729,7 +748,9 @@ fun DialerAppRoot(
                 CarrierFeaturesScreen(
                     settings = settings,
                     onBack = { navController.popBackStack() },
-                    onToggleSetting = viewModel::updateSettingBoolean
+                    onToggleSetting = viewModel::updateSettingBoolean,
+                    onSelectVideoResolution = viewModel::updateVideoCallResolution,
+                    onSelectVideoFps = viewModel::updateVideoCallFps
                 )
             }
 

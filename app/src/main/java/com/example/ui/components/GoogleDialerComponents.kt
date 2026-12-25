@@ -10,12 +10,14 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
+import android.hardware.fingerprint.FingerprintManager
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.util.LruCache
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -152,68 +154,100 @@ object T9Matcher {
     }
 }
 
+@Suppress("DEPRECATION")
 fun canUseFingerprint(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
     return try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bm = context.getSystemService(BiometricManager::class.java)
-            bm?.canAuthenticate(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.BIOMETRIC_WEAK
-            ) == BiometricManager.BIOMETRIC_SUCCESS
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val bm = context.getSystemService(BiometricManager::class.java)
-            @Suppress("DEPRECATION")
-            bm?.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
-        } else {
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)) {
+            return false
         }
+        val fm = context.getSystemService(FingerprintManager::class.java) ?: return false
+        fm.isHardwareDetected && fm.hasEnrolledFingerprints()
+    } catch (_: SecurityException) {
+        false
     } catch (_: Exception) {
-        context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        false
     }
 }
 
+/**
+ * Listens directly to the hardware fingerprint sensor via [FingerprintManager] without showing
+ * Android's system BiometricPrompt dialog UI on any Android version.
+ *
+ * Returns a [CancellationSignal] that cancels both active listening and any pending timeout retry.
+ * Note: On some newer OS builds or under-display optical sensors where background FingerprintManager
+ * access is restricted by the OEM/HAL, callbacks will quietly stop without showing any popup UI.
+ */
+@Suppress("DEPRECATION")
 fun startFingerprintCallListener(
     context: Context,
-    title: String,
-    subtitle: String,
+    title: String = "",
+    subtitle: String = "",
     onAuthenticated: () -> Unit,
-    onCancelled: () -> Unit
+    onCancelled: () -> Unit = {}
 ): CancellationSignal? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !canUseFingerprint(context)) {
+    if (!canUseFingerprint(context)) {
         return null
     }
     return try {
-        val signal = CancellationSignal()
-        val builder = BiometricPrompt.Builder(context)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setNegativeButton(
-                "Dismiss",
-                ContextCompat.getMainExecutor(context)
-            ) { _, _ -> onCancelled() }
+        val fm = context.getSystemService(FingerprintManager::class.java) ?: return null
+        val mainHandler = Handler(Looper.getMainLooper())
+        val outerSignal = CancellationSignal()
+        val handled = AtomicBoolean(false)
+        var innerSignal: CancellationSignal? = null
+        var retryRunnable: Runnable? = null
+        var retriesRemaining = 2
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            builder.setConfirmationRequired(false)
+        outerSignal.setOnCancelListener {
+            retryRunnable?.let { mainHandler.removeCallbacks(it) }
+            retryRunnable = null
+            innerSignal?.let {
+                if (!it.isCanceled) it.cancel()
+            }
+            innerSignal = null
         }
 
-        val prompt = builder.build()
-        prompt.authenticate(
-            signal,
-            ContextCompat.getMainExecutor(context),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-                    onAuthenticated()
-                }
+        fun listenOnce() {
+            if (outerSignal.isCanceled || handled.get()) return
+            val attemptSignal = CancellationSignal()
+            innerSignal = attemptSignal
+            try {
+                fm.authenticate(
+                    null,
+                    attemptSignal,
+                    0,
+                    object : FingerprintManager.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: FingerprintManager.AuthenticationResult?) {
+                            if (outerSignal.isCanceled || !handled.compareAndSet(false, true)) return
+                            onAuthenticated()
+                        }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                    if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED) {
-                        onCancelled()
-                    }
-                }
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                            if (outerSignal.isCanceled || handled.get()) return
+                            if (errorCode == FingerprintManager.FINGERPRINT_ERROR_TIMEOUT && retriesRemaining > 0) {
+                                retriesRemaining--
+                                val retry = Runnable { listenOnce() }
+                                retryRunnable = retry
+                                mainHandler.postDelayed(retry, 250L)
+                                return
+                            }
+                            if (errorCode != FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
+                                onCancelled()
+                            }
+                        }
+                    },
+                    mainHandler
+                )
+            } catch (_: SecurityException) {
+                if (!outerSignal.isCanceled) onCancelled()
+            } catch (_: Exception) {
+                if (!outerSignal.isCanceled) onCancelled()
             }
-        )
-        signal
+        }
+
+        listenOnce()
+        outerSignal
+    } catch (_: SecurityException) {
+        null
     } catch (_: Exception) {
         null
     }

@@ -467,12 +467,17 @@ class LocalCallEngine internal constructor(
     private var nsdDiscoveryListener: NsdManager.DiscoveryListener? = null
 
     private var activeDialJob: Job? = null
+    private var activeRingTimeoutJob: Job? = null
+    private var activeRingKeepAliveJob: Job? = null
     private var activeTimerJob: Job? = null
+    @Volatile
+    internal var ringTimeoutMs: Long = DEFAULT_RING_TIMEOUT_MS
     private var activeReadThread: Thread? = null
     private var activeAudioThread: Thread? = null
     private var activeVideoTxThread: Thread? = null
     private val micYieldedForTranslator = AtomicBoolean(false)
     private val latestOutgoingVideoFrame = AtomicReference<ByteArray?>(null)
+    private val videoTxLock = Object()
 
     private var activeTcpSocket: Socket? = null
     private var activeBtSocket: BluetoothSocket? = null
@@ -865,6 +870,11 @@ class LocalCallEngine internal constructor(
                 }
             )
         )
+        startRingTimeoutWatchdog(
+            callId = callId,
+            direction = LocalCallDirection.OUTGOING,
+            includeSocketKeepAlive = false
+        )
 
         activeDialJob = scope.launch {
             if (startTransport == LocalCallTransport.WIFI_LAN) {
@@ -1089,6 +1099,9 @@ class LocalCallEngine internal constructor(
             val socket = Socket()
             socket.connect(InetSocketAddress(host, port), 2000)
             socket.tcpNoDelay = true
+            runCatching { socket.sendBufferSize = 256 * 1024 }
+            runCatching { socket.receiveBufferSize = 256 * 1024 }
+            runCatching { socket.trafficClass = 0x10 }
             rememberKnownWifiPeer(peerId, host, port, displayName, peerPhoneHash)
             attachConnectedSocket(
                 callId = callId,
@@ -1230,6 +1243,7 @@ class LocalCallEngine internal constructor(
         activeOutputStream = dataOut
 
         if (outgoing) {
+            runCatching { tcpSocket?.soTimeout = RING_SOCKET_READ_TIMEOUT_MS }
             updateSession(
                 LocalCallSessionState(
                     callId = callId,
@@ -1260,6 +1274,11 @@ class LocalCallEngine internal constructor(
             if (isVideo) {
                 sendVideoStatePacket(dataOut, isVideoCall = true, isCameraOn = true)
             }
+            startRingTimeoutWatchdog(
+                callId = callId,
+                direction = LocalCallDirection.OUTGOING,
+                includeSocketKeepAlive = true
+            )
         }
 
         startPacketReadLoop(callId, transport, outgoing, dataIn, dataOut)
@@ -1310,7 +1329,7 @@ class LocalCallEngine internal constructor(
                             }
 
                             acquireCallWakeLock()
-                            runCatching { activeTcpSocket?.soTimeout = 0 }
+                            runCatching { activeTcpSocket?.soTimeout = RING_SOCKET_READ_TIMEOUT_MS }
                             val resolvedSenderHash = senderPhoneHash.ifBlank { LocalPeerIdentity.hashPhoneDigits(callerPhone) }
                             val remoteHostOrBt = if (transport == LocalCallTransport.WIFI_LAN) {
                                 activeTcpSocket?.inetAddress?.hostAddress.orEmpty()
@@ -1351,6 +1370,11 @@ class LocalCallEngine internal constructor(
                                 }
                             )
                             updateSession(incoming)
+                            startRingTimeoutWatchdog(
+                                callId = callId,
+                                direction = LocalCallDirection.INCOMING,
+                                includeSocketKeepAlive = true
+                            )
                             onIncomingLocalRing?.invoke(incoming)
                         }
 
@@ -1561,6 +1585,9 @@ class LocalCallEngine internal constructor(
         if (cur.phase != LocalCallPhase.CONNECTED || !cur.isLocalVideoEnabled) return
         if (jpegBytes.isEmpty() || jpegBytes.size > MAX_VIDEO_FRAME_BYTES) return
         latestOutgoingVideoFrame.set(jpegBytes)
+        synchronized(videoTxLock) {
+            videoTxLock.notifyAll()
+        }
     }
 
     fun setMicYieldedForExternalSpeech(yielded: Boolean) {
@@ -1589,6 +1616,10 @@ class LocalCallEngine internal constructor(
         latestOutgoingVideoFrame.set(null)
         activeDialJob?.cancel()
         activeDialJob = null
+        activeRingTimeoutJob?.cancel()
+        activeRingTimeoutJob = null
+        activeRingKeepAliveJob?.cancel()
+        activeRingKeepAliveJob = null
         activeTimerJob?.cancel()
         activeTimerJob = null
         activeReadThread?.interrupt()
@@ -1596,6 +1627,9 @@ class LocalCallEngine internal constructor(
         activeAudioThread?.interrupt()
         activeAudioThread = null
         activeVideoTxThread?.interrupt()
+        synchronized(videoTxLock) {
+            videoTxLock.notifyAll()
+        }
         activeVideoTxThread = null
 
         updateSession(null)
@@ -1677,9 +1711,43 @@ class LocalCallEngine internal constructor(
         }
     }
 
+    private fun startRingTimeoutWatchdog(
+        callId: String,
+        direction: LocalCallDirection,
+        includeSocketKeepAlive: Boolean
+    ) {
+        activeRingTimeoutJob?.cancel()
+        activeRingTimeoutJob = scope.launch {
+            delay(ringTimeoutMs)
+            val cur = _session.value
+            if (isActive && cur != null && cur.callId == callId && cur.phase != LocalCallPhase.CONNECTED) {
+                endLocalCall(
+                    reason = if (direction == LocalCallDirection.INCOMING) "Missed local call" else "No answer"
+                )
+            }
+        }
+        activeRingKeepAliveJob?.cancel()
+        if (includeSocketKeepAlive) {
+            activeRingKeepAliveJob = scope.launch {
+                while (isActive) {
+                    delay(RING_KEEPALIVE_INTERVAL_MS)
+                    val cur = _session.value ?: break
+                    if (cur.callId != callId || cur.phase == LocalCallPhase.CONNECTED) break
+                    val out = activeOutputStream ?: break
+                    sendPacket(out, PACKET_KEEPALIVE)
+                }
+            }
+        }
+    }
+
     private fun transitionToConnected(callId: String) {
         val cur = _session.value ?: return
         if (cur.callId != callId || cur.phase == LocalCallPhase.CONNECTED) return
+        activeRingTimeoutJob?.cancel()
+        activeRingTimeoutJob = null
+        activeRingKeepAliveJob?.cancel()
+        activeRingKeepAliveJob = null
+        runCatching { activeTcpSocket?.soTimeout = 0 }
         acquireCallWakeLock()
         updateSession(
             cur.copy(
@@ -1710,21 +1778,29 @@ class LocalCallEngine internal constructor(
 
     private fun startVideoSendLoop(callId: String) {
         activeVideoTxThread?.interrupt()
-        activeVideoTxThread = startCompactDaemonThread("SuferLocal-VidTx", priority = Thread.NORM_PRIORITY - 1) {
+        activeVideoTxThread = startCompactDaemonThread("SuferLocal-VidTx", priority = Thread.NORM_PRIORITY) {
             try {
                 while (!Thread.currentThread().isInterrupted && activeSocketCallId.get() == callId) {
                     val cur = _session.value ?: break
                     if (cur.callId != callId || cur.phase != LocalCallPhase.CONNECTED || !cur.isLocalVideoEnabled) {
                         break
                     }
-                    val frame = latestOutgoingVideoFrame.getAndSet(null)
-                    if (frame != null && frame.isNotEmpty()) {
+                    var frame = latestOutgoingVideoFrame.getAndSet(null)
+                    if (frame == null) {
+                        synchronized(videoTxLock) {
+                            frame = latestOutgoingVideoFrame.getAndSet(null)
+                            if (frame == null && !Thread.currentThread().isInterrupted && activeSocketCallId.get() == callId) {
+                                videoTxLock.wait(200L)
+                                frame = latestOutgoingVideoFrame.getAndSet(null)
+                            }
+                        }
+                    }
+                    if (frame != null && frame!!.isNotEmpty()) {
                         val out = activeOutputStream ?: break
-                        sendVideoFrame(out, frame)
-                        val paceMs = if (cur.transport == LocalCallTransport.WIFI_LAN) 75L else 190L
-                        Thread.sleep(paceMs)
-                    } else {
-                        Thread.sleep(25L)
+                        sendVideoFrame(out, frame!!)
+                        if (cur.transport != LocalCallTransport.WIFI_LAN) {
+                            Thread.sleep(85L)
+                        }
                     }
                 }
             } catch (_: InterruptedException) {
@@ -1996,6 +2072,9 @@ class LocalCallEngine internal constructor(
                     continue
                 }
                 client.tcpNoDelay = true
+                runCatching { client.sendBufferSize = 256 * 1024 }
+                runCatching { client.receiveBufferSize = 256 * 1024 }
+                runCatching { client.trafficClass = 0x10 }
                 val incomingCallId = UUID.randomUUID().toString().take(8)
                 attachConnectedSocket(
                     callId = incomingCallId,
@@ -2496,14 +2575,17 @@ class LocalCallEngine internal constructor(
         const val TARGET_MIN_RAM_BYTES: Long = 20L * 1024L * 1024L
         const val MAX_SERVICE_RAM_BYTES: Long = 40L * 1024L * 1024L
         private const val SOFT_GC_THRESHOLD_BYTES: Long = 24L * 1024L * 1024L
-        private const val STREAM_BUFFER_BYTES: Int = 2048
+        private const val STREAM_BUFFER_BYTES: Int = 32 * 1024
         internal const val MAX_CACHED_PEERS: Int = 16
         internal const val MAX_PERSISTED_PEERS: Int = 12
-        internal const val MAX_VIDEO_FRAME_BYTES: Int = 120_000
+        internal const val MAX_VIDEO_FRAME_BYTES: Int = 520_000
 
         private const val NSD_SERVICE_TYPE = "_sufercall._tcp."
         internal const val UDP_DISCOVERY_PORT = 45721
         internal const val WIFI_FIXED_TCP_PORT = 45722
+        internal const val DEFAULT_RING_TIMEOUT_MS = 40_000L
+        private const val RING_KEEPALIVE_INTERVAL_MS = 3_500L
+        private const val RING_SOCKET_READ_TIMEOUT_MS = 14_000
         private const val SAMPLE_RATE = 16000
         private const val FRAME_BYTES = 640 // 20ms @ 16kHz 16-bit mono
         val LOCAL_CALL_UUID: UUID = UUID.fromString("8A4D2C10-9F4E-4B3A-A12C-7E5C8D9F0123")

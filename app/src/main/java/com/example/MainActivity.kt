@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 
 import com.example.localcall.LocalCallIpc
 import com.example.telecom.TelecomCallBridge
+import com.example.telecom.isAlive
 import com.example.ui.DialerAppRoot
 import com.example.ui.DialerViewModel
 import com.example.ui.enableHighestRefreshRate
@@ -55,22 +56,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Report first frame immediately and trigger lazy post-frame initialization
+        // Keep window background simple white; DialerAppRoot reports fully drawn and kicks off post-frame work after frame 1
         window.decorView.post {
-            runCatching { reportFullyDrawn() }
             window.setBackgroundDrawable(ColorDrawable(Color.WHITE))
-            viewModel.onFirstFrameRendered()
         }
 
-        // Wake and display over lock screen when an incoming/active cellular or local call is present
-        var lastCallPresent = isWakeCallIntent(intent)
+        // Wake and display over lock screen ONLY while an incoming/active cellular or local call is alive
+        var lastCallPresent: Boolean? = null
         lifecycleScope.launch {
             combine(
                 TelecomCallBridge.snapshot,
                 viewModel.incomingCall,
                 viewModel.activeCall
             ) { snap, incoming, active ->
-                snap != null || incoming != null || active != null
+                snap.isAlive() || incoming != null || active != null
             }.collect { activeCallPresent ->
                 if (activeCallPresent == lastCallPresent) return@collect
                 lastCallPresent = activeCallPresent

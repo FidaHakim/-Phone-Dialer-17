@@ -59,10 +59,25 @@ import com.example.data.local.ContactEntity
 import com.example.data.preferences.DialerSettingsState
 import com.example.ui.components.GreenSwitch
 import com.example.ui.components.SettingsTopBar
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.alpha
+import com.example.localcall.DeviceVideoCapability
+import com.example.localcall.VideoCapabilityProbe
+import com.example.localcall.VideoFpsPreset
+import com.example.localcall.VideoResolutionPreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.DialerDivider
 import com.example.ui.theme.DialerGreen
 import com.example.ui.theme.DialerGreenContainer
 import com.example.ui.theme.DialerGreenDark
+import com.example.ui.theme.DialerSurfaceVariant
 import com.example.ui.theme.DialerTextPrimary
 import com.example.ui.theme.DialerTextSecondary
 
@@ -661,12 +676,33 @@ fun SoundsVibrationScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CarrierFeaturesScreen(
     settings: DialerSettingsState,
     onBack: () -> Unit,
-    onToggleSetting: (String, Boolean) -> Unit
+    onToggleSetting: (String, Boolean) -> Unit,
+    onSelectVideoResolution: (String) -> Unit = {},
+    onSelectVideoFps: (Int) -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val videoCapability by produceState(
+        initialValue = DeviceVideoCapability.DEFAULT_FALLBACK,
+        key1 = context
+    ) {
+        value = withContext(Dispatchers.IO) {
+            VideoCapabilityProbe.probe(context)
+        }
+    }
+    val selectedResolution = remember(settings.videoCallResolution) {
+        VideoResolutionPreset.fromKey(settings.videoCallResolution)
+    }
+    val selectedFps = remember(settings.videoCallFps) {
+        VideoFpsPreset.fromFps(settings.videoCallFps)
+    }
+    var showResolutionDialog by remember { mutableStateOf(false) }
+    var showFpsDialog by remember { mutableStateOf(false) }
+
     Scaffold(
         containerColor = Color.White,
         topBar = {
@@ -676,25 +712,388 @@ fun CarrierFeaturesScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            SettingsToggleRow(
-                title = "Call Waiting",
-                subtitle = "Notify you of incoming calls while already on a call.",
-                checked = settings.callWaitingEnabled,
-                onCheckedChange = { onToggleSetting("call_waiting", it) }
-            )
-            SettingsToggleRow(
-                title = "HD Audio Codec",
-                subtitle = "Prefer wideband AMR-WB voice clarity.",
-                checked = settings.volteHdVoiceEnabled,
-                onCheckedChange = { onToggleSetting("volte_hd_voice", it) }
-            )
+            item {
+                SettingsToggleRow(
+                    title = "Call Waiting",
+                    subtitle = "Notify you of incoming calls while already on a call.",
+                    checked = settings.callWaitingEnabled,
+                    testTag = "switch_call_waiting",
+                    onCheckedChange = { onToggleSetting("call_waiting", it) }
+                )
+            }
+            item {
+                SettingsToggleRow(
+                    title = "HD Audio Codec",
+                    subtitle = "Prefer wideband AMR-WB voice clarity.",
+                    checked = settings.volteHdVoiceEnabled,
+                    testTag = "switch_volte_hd_voice",
+                    onCheckedChange = { onToggleSetting("volte_hd_voice", it) }
+                )
+            }
+            item {
+                HorizontalDivider(
+                    color = DialerDivider,
+                    thickness = 0.7.dp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Videocam,
+                            contentDescription = null,
+                            tint = DialerGreenDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Video Call Quality",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DialerGreenDark
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = DialerSurfaceVariant,
+                        border = BorderStroke(1.dp, DialerDivider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("carrier_video_capability_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.HighQuality,
+                                    contentDescription = null,
+                                    tint = DialerGreenDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Camera hardware max: ${videoCapability.maxSummaryLabel()}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DialerTextPrimary
+                                )
+                            }
+                            Text(
+                                text = "Rear camera: ${videoCapability.back.maxLongEdge}×${videoCapability.back.maxShortEdge} @ ${videoCapability.back.maxFps} fps · Front camera: ${videoCapability.front.maxLongEdge}×${videoCapability.front.maxShortEdge} @ ${videoCapability.front.maxFps} fps",
+                                fontSize = 11.sp,
+                                color = DialerTextSecondary,
+                                lineHeight = 15.sp
+                            )
+                            Text(
+                                text = if (videoCapability.supports4K && videoCapability.supports120Fps) {
+                                    "4K Ultra HD and 120 fps capture supported on this device."
+                                } else if (videoCapability.supports4K) {
+                                    "4K Ultra HD supported · Max hardware frame rate: ${videoCapability.maxFps} fps."
+                                } else {
+                                    "Options above your camera's hardware limit are locked to keep video smooth."
+                                },
+                                fontSize = 11.sp,
+                                color = DialerGreenDark,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                val resSubtitle = if (selectedResolution == VideoResolutionPreset.AUTO) {
+                    "Smart HD on Wi-Fi · adapts automatically on Bluetooth"
+                } else if (videoCapability.supportsPreset(selectedResolution)) {
+                    "${selectedResolution.label} (${selectedResolution.longEdgePx}×${selectedResolution.shortEdgePx})"
+                } else {
+                    "Hardware max: ${videoCapability.highestSupportedPreset().label}"
+                }
+                SettingsNavigationRow(
+                    title = "Video Call Resolution",
+                    subtitle = resSubtitle,
+                    trailingValue = selectedResolution.shortLabel,
+                    testTag = "nav_video_call_resolution",
+                    onClick = { showResolutionDialog = true }
+                )
+            }
+            item {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoResolutionPreset.entries.forEach { preset ->
+                        val supported = videoCapability.supportsPreset(preset)
+                        val selected = selectedResolution == preset
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = when {
+                                selected -> DialerGreen
+                                supported -> Color.White
+                                else -> DialerSurfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    selected -> DialerGreen
+                                    supported -> DialerDivider
+                                    else -> DialerDivider.copy(alpha = 0.6f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = supported) {
+                                    onSelectVideoResolution(preset.key)
+                                }
+                                .alpha(if (supported) 1f else 0.45f)
+                                .testTag("chip_video_res_${preset.key.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (supported) preset.shortLabel else "${preset.shortLabel} (N/A)",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) Color.White else DialerTextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            item {
+                val fpsSubtitle = if (selectedFps == VideoFpsPreset.AUTO) {
+                    "Balanced 30 fps for low heat and steady latency"
+                } else {
+                    "Targets up to ${selectedFps.fps} fps when supported by active camera"
+                }
+                SettingsNavigationRow(
+                    title = "Video Frame Rate",
+                    subtitle = fpsSubtitle,
+                    trailingValue = selectedFps.shortLabel,
+                    testTag = "nav_video_call_fps",
+                    onClick = { showFpsDialog = true }
+                )
+            }
+            item {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VideoFpsPreset.entries.forEach { preset ->
+                        val supported = videoCapability.supportsFps(preset)
+                        val selected = selectedFps == preset
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = when {
+                                selected -> DialerGreen
+                                supported -> Color.White
+                                else -> DialerSurfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    selected -> DialerGreen
+                                    supported -> DialerDivider
+                                    else -> DialerDivider.copy(alpha = 0.6f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = supported) {
+                                    onSelectVideoFps(preset.fps)
+                                }
+                                .alpha(if (supported) 1f else 0.45f)
+                                .testTag("chip_video_fps_${preset.fps}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (supported) preset.shortLabel else "${preset.shortLabel} (N/A)",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) Color.White else DialerTextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    if (showResolutionDialog) {
+        AlertDialog(
+            onDismissRequest = { showResolutionDialog = false },
+            containerColor = Color.White,
+            title = { Text("Video Call Resolution", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    VideoResolutionPreset.entries.forEach { preset ->
+                        val supported = videoCapability.supportsPreset(preset)
+                        val selected = selectedResolution == preset
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = supported) {
+                                    onSelectVideoResolution(preset.key)
+                                    showResolutionDialog = false
+                                }
+                                .alpha(if (supported) 1f else 0.45f)
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = supported,
+                                onClick = {
+                                    if (supported) {
+                                        onSelectVideoResolution(preset.key)
+                                        showResolutionDialog = false
+                                    }
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = DialerGreen)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DialerTextPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        !supported -> "Not supported by camera hardware"
+                                        preset == VideoResolutionPreset.AUTO -> "Adapts up to 720p HD for minimal latency"
+                                        preset == VideoResolutionPreset.UHD_4K -> "3840×2160 Ultra HD on supported Wi-Fi calls"
+                                        else -> "${preset.longEdgePx}×${preset.shortEdgePx} target capture"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = DialerTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showResolutionDialog = false }) {
+                    Text("Close", color = DialerGreen)
+                }
+            }
+        )
+    }
+
+    if (showFpsDialog) {
+        AlertDialog(
+            onDismissRequest = { showFpsDialog = false },
+            containerColor = Color.White,
+            title = { Text("Video Frame Rate (FPS)", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    VideoFpsPreset.entries.forEach { preset ->
+                        val supported = videoCapability.supportsFps(preset)
+                        val selected = selectedFps == preset
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = supported) {
+                                    onSelectVideoFps(preset.fps)
+                                    showFpsDialog = false
+                                }
+                                .alpha(if (supported) 1f else 0.45f)
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                enabled = supported,
+                                onClick = {
+                                    if (supported) {
+                                        onSelectVideoFps(preset.fps)
+                                        showFpsDialog = false
+                                    }
+                                },
+                                colors = RadioButtonDefaults.colors(selectedColor = DialerGreen)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DialerTextPrimary
+                                )
+                                Text(
+                                    text = when {
+                                        !supported -> "Not supported by camera sensor (${videoCapability.maxFps} fps max)"
+                                        preset == VideoFpsPreset.AUTO -> "Recommended 30 fps for sharp Wi-Fi streaming"
+                                        preset == VideoFpsPreset.FPS_120 -> "Ultra-smooth 120 fps motion on supported hardware"
+                                        else -> "Target ${preset.fps} frames per second"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = DialerTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFpsDialog = false }) {
+                    Text("Close", color = DialerGreen)
+                }
+            }
+        )
     }
 }
 

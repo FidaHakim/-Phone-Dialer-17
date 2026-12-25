@@ -67,19 +67,25 @@ data class TranslationRoomMaterial(
  */
 class LiveTranslationSyncBridge {
 
-    val localSenderId: String = UUID.randomUUID().toString().replace("-", "").take(10)
+    val localSenderId: String by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        UUID.randomUUID().toString().replace("-", "").take(10)
+    }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // SSE long-lived stream
-        .writeTimeout(4, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS) // SSE long-lived stream
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .build()
+    }
 
-    private val postClient = OkHttpClient.Builder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .writeTimeout(3, TimeUnit.SECONDS)
-        .build()
+    private val postClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .writeTimeout(3, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val _incomingTranslations = MutableSharedFlow<RemoteTranslationPacket>(extraBufferCapacity = 32)
     val incomingTranslations: SharedFlow<RemoteTranslationPacket> = _incomingTranslations.asSharedFlow()

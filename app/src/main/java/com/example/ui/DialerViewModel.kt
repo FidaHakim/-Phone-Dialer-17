@@ -31,6 +31,7 @@ import com.example.audio.NoiseReductionEngine
 import com.example.audio.NoiseReductionTelemetry
 import com.example.audio.NoiseSuppressionLevel
 import androidx.compose.runtime.Immutable
+import com.example.data.cache.InstantLaunchCache
 import com.example.data.local.BlockedHistoryEntity
 import com.example.data.local.BlockedNumberEntity
 import com.example.data.local.CallDirection
@@ -55,6 +56,7 @@ import com.example.localcall.LocalPeerDevice
 import com.example.localcall.LocalPeerIdentity
 import com.example.telecom.TelecomCallBridge
 import com.example.telecom.TelecomCallStatus
+import com.example.telecom.isAlive
 import com.example.ui.components.T9Matcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -292,7 +294,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _registeredLocalPeers = MutableStateFlow<List<LocalPeerDevice>>(emptyList())
     val registeredLocalPeers: StateFlow<List<LocalPeerDevice>> = _registeredLocalPeers.asStateFlow()
     private val _registeredSimNumbers = MutableStateFlow<List<com.example.localcall.RegisteredSimNumber>>(
-        LocalPeerIdentity.getRegisteredSimNumbers(application)
+        InstantLaunchCache.cachedSimNumbers
     )
     val registeredSimNumbers: StateFlow<List<com.example.localcall.RegisteredSimNumber>> =
         _registeredSimNumbers.asStateFlow()
@@ -307,10 +309,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var lastCallConnectedAtMs: Long = 0L
 
-    private val _settings = MutableStateFlow(DialerSettingsState())
+    private val _settings = MutableStateFlow(InstantLaunchCache.cachedSettings ?: DialerSettingsState())
     val settings: StateFlow<DialerSettingsState> = _settings.asStateFlow()
 
-    private val _initialPermissionsPrompted = MutableStateFlow<Boolean?>(null)
+    private val _initialPermissionsPrompted = MutableStateFlow<Boolean?>(
+        InstantLaunchCache.cachedSettings?.initialPermissionsPrompted
+    )
     val initialPermissionsPrompted: StateFlow<Boolean?> = _initialPermissionsPrompted.asStateFlow()
 
     var firstInstallPermissionFlowStarted: Boolean = false
@@ -323,7 +327,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private val _callLogs = MutableStateFlow<List<CallLogEntity>>(emptyList())
+    private val _callLogs = MutableStateFlow<List<CallLogEntity>>(InstantLaunchCache.cachedRecents)
     val callLogs: StateFlow<List<CallLogEntity>> = _callLogs.asStateFlow()
 
     private val _contacts = MutableStateFlow<List<ContactEntity>>(emptyList())
@@ -332,11 +336,17 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _blockedNumbers = MutableStateFlow<List<BlockedNumberEntity>>(emptyList())
     val blockedNumbers: StateFlow<List<BlockedNumberEntity>> = _blockedNumbers.asStateFlow()
 
-    val blockedHistory: StateFlow<List<BlockedHistoryEntity>> = repository.blockedHistory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val blockedHistory: StateFlow<List<BlockedHistoryEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repository.blockedHistory
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
-    val callSummaries: StateFlow<List<CallSummaryEntity>> = repository.callSummaries
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val callSummaries: StateFlow<List<CallSummaryEntity>> by lazy(LazyThreadSafetyMode.NONE) {
+        repository.callSummaries
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
 
     private val _isGeneratingSummary = MutableStateFlow(false)
     val isGeneratingSummary: StateFlow<Boolean> = _isGeneratingSummary.asStateFlow()
@@ -360,6 +370,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             launch {
                 settingsStore.settingsFlow.collect { s ->
+                    InstantLaunchCache.cachedSettings = s
                     _settings.value = s
                     _initialPermissionsPrompted.value = s.initialPermissionsPrompted
                     TelecomCallBridge.setProximitySensorEnabled(s.proximitySensorEnabled)
@@ -382,7 +393,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             launch {
-                repository.callLogs.collect { _callLogs.value = it }
+                val cachedSims = InstantLaunchCache.cachedSimNumbers.ifEmpty {
+                    LocalPeerIdentity.getRegisteredSimNumbers(getApplication()).also {
+                        if (it.isNotEmpty()) InstantLaunchCache.cachedSimNumbers = it
+                    }
+                }
+                if (cachedSims.isNotEmpty() && _registeredSimNumbers.value.isEmpty()) {
+                    _registeredSimNumbers.value = cachedSims
+                }
+            }
+            launch {
+                repository.callLogs.collect { logs ->
+                    _callLogs.value = logs
+                    InstantLaunchCache.saveRecentsSnapshot(getApplication(), logs)
+                }
             }
             launch {
                 repository.contacts.collect { _contacts.value = it }
@@ -757,6 +781,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var callTimerJob: Job? = null
     private var incomingLookupJob: Job? = null
     private var autoAnswerJob: Job? = null
+    private var intentSeededIncomingWatchdogJob: Job? = null
+    private val _localCallSessionSyncEpoch = MutableStateFlow(0)
+    val localCallSessionSyncEpoch: StateFlow<Int> = _localCallSessionSyncEpoch.asStateFlow()
     private var translationJob: Job? = null
     private var partialTranslationJob: Job? = null
     private var continuousRestartJob: Job? = null
@@ -773,14 +800,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingRecordOnAnswer: Boolean = false
     private var pendingSpeakerOnAnswer: Boolean = false
     private var pausedNoiseForTranslator: Boolean = false
-    private val liveTranslationSync = com.example.ai.LiveTranslationSyncBridge()
+    private val liveTranslationSyncDelegate = lazy(LazyThreadSafetyMode.NONE) {
+        com.example.ai.LiveTranslationSyncBridge()
+    }
+    private val liveTranslationSync: com.example.ai.LiveTranslationSyncBridge get() = liveTranslationSyncDelegate.value
     private var lastSyncedCarrierNumber: String = ""
     private var carrierTranslationSyncStarted: Boolean = false
 
     init {
         // Start Room + DataStore background IO collectors immediately without blocking main thread
         ensureDataStreamsStarted()
-        ensureCarrierTranslationSyncCollectors()
         // Observe ONLY real Android Telecom InCallService call lifecycle on launch
         viewModelScope.launch {
             TelecomCallBridge.snapshot.collect { snap ->
@@ -989,10 +1018,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             refreshPermissionStatesSync()
             refreshSystemRolesSync()
+            delay(120L)
             if (_hasContactsPermState.value || _hasCallLogPermState.value) {
                 repository.syncDeviceContactsAndLogs()
             }
-            delay(300L)
+            delay(250L)
             if (settings.value.dialpadTouchTones) {
                 feedbackHelper.warmUpToneGeneratorAsync()
             }
@@ -1045,18 +1075,29 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             launch {
+                client.sessionSyncEpoch.collect { epoch ->
+                    _localCallSessionSyncEpoch.value = epoch
+                }
+            }
+            launch {
                 client.session.collect { localSession ->
-                    if (TelecomCallBridge.snapshot.value != null) return@collect
+                    if (TelecomCallBridge.snapshot.value.isAlive()) return@collect
                     if (localSession == null) {
+                        intentSeededIncomingWatchdogJob?.cancel()
+                        intentSeededIncomingWatchdogJob = null
                         pendingSpeakerOnAnswer = false
                         _remoteVideoFrame.value = null
                         if (lastMappedFromLocalCall) {
                             lastMappedFromLocalCall = false
                             _incomingCall.value = null
                             _activeCall.value?.let { finalizeEndedLocalCallSession(it) }
+                        } else if (_incomingCall.value != null) {
+                            _incomingCall.value = null
                         }
                         return@collect
                     }
+                    intentSeededIncomingWatchdogJob?.cancel()
+                    intentSeededIncomingWatchdogJob = null
                     lastMappedFromLocalCall = true
                     val matched = contacts.value.firstOrNull {
                         numbersMatch(it.phoneNumber, localSession.phoneNumber) ||
@@ -1252,6 +1293,12 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         localCallClient.answerIncomingLocalCall()
     }
 
+    fun isLocalCallServiceConnected(): Boolean =
+        localCallClientDelegate.isInitialized() && localCallClient.isServiceConnected()
+
+    fun hasActiveOrRingingLocalSession(): Boolean =
+        localCallClientDelegate.isInitialized() && localCallClient.session.value != null
+
     fun openIncomingLocalCallFromIntent(
         peerName: String,
         phoneNumber: String,
@@ -1260,6 +1307,16 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         ensureDataStreamsStarted()
         ensureLocalCallEngineStarted()
+        if (TelecomCallBridge.snapshot.value.isAlive()) return
+        if (localCallClient.isServiceConnected() && localCallClient.session.value == null) {
+            intentSeededIncomingWatchdogJob?.cancel()
+            intentSeededIncomingWatchdogJob = null
+            if (lastMappedFromLocalCall) {
+                lastMappedFromLocalCall = false
+                _incomingCall.value = null
+            }
+            return
+        }
         if (_incomingCall.value == null && _activeCall.value == null && peerName.isNotBlank()) {
             val isWifi = transportName == LocalCallTransport.WIFI_LAN.name
             val label = when {
@@ -1276,6 +1333,28 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                 locationAndCarrier = label
             )
             lastMappedFromLocalCall = true
+            startIntentSeededLocalCallWatchdog(initialEpoch = localCallClient.sessionSyncEpoch.value)
+        }
+    }
+
+    private fun startIntentSeededLocalCallWatchdog(initialEpoch: Int) {
+        intentSeededIncomingWatchdogJob?.cancel()
+        intentSeededIncomingWatchdogJob = viewModelScope.launch {
+            val deadlineMs = System.currentTimeMillis() + 2_200L
+            while (isActive && System.currentTimeMillis() < deadlineMs) {
+                val localSession = localCallClient.session.value
+                if (localSession != null || TelecomCallBridge.snapshot.value.isAlive()) {
+                    return@launch
+                }
+                if (localCallClient.sessionSyncEpoch.value > initialEpoch && localSession == null) {
+                    break
+                }
+                delay(80L)
+            }
+            if (localCallClient.session.value == null && !TelecomCallBridge.snapshot.value.isAlive()) {
+                lastMappedFromLocalCall = false
+                _incomingCall.value = null
+            }
         }
     }
 
@@ -1618,7 +1697,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         pausedNoiseForTranslator = false
         stopSpeechTranslation()
         _remoteVideoFrame.value = null
-        liveTranslationSync.stop()
+        if (liveTranslationSyncDelegate.isInitialized()) {
+            liveTranslationSync.stop()
+        }
         lastSyncedCarrierNumber = ""
         _translatorState.value = _translatorState.value.copy(
             syncStatusLabel = "",
@@ -1649,7 +1730,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         translationJob = null
         pausedNoiseForTranslator = false
         stopSpeechTranslation()
-        liveTranslationSync.stop()
+        if (liveTranslationSyncDelegate.isInitialized()) {
+            liveTranslationSync.stop()
+        }
         lastSyncedCarrierNumber = ""
         _translatorState.value = _translatorState.value.copy(
             syncStatusLabel = "",
@@ -1873,6 +1956,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             }
             val cur = _activeCall.value
             if (cur != null && !cur.isLocalCall) {
+                ensureCarrierTranslationSyncCollectors()
                 lastSyncedCarrierNumber = ""
                 liveTranslationSync.start(
                     myNumber = resolvedSelfPhone,
@@ -1910,7 +1994,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             com.example.ai.LiveTranslationSyncBridge.resolveLocalSimNumber(getApplication())
         }
         val key = "$myNum|$peerNumber|${s.translationPairCode}"
-        if (lastSyncedCarrierNumber == key && liveTranslationSync.isActive()) return
+        if (liveTranslationSyncDelegate.isInitialized() && lastSyncedCarrierNumber == key && liveTranslationSync.isActive()) return
+        ensureCarrierTranslationSyncCollectors()
         lastSyncedCarrierNumber = key
         liveTranslationSync.start(
             myNumber = myNum,
@@ -3041,6 +3126,20 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateVideoCallResolution(resolutionKey: String) {
+        ensureDataStreamsStarted()
+        viewModelScope.launch {
+            settingsStore.updateVideoCallResolution(resolutionKey)
+        }
+    }
+
+    fun updateVideoCallFps(fps: Int) {
+        ensureDataStreamsStarted()
+        viewModelScope.launch {
+            settingsStore.updateVideoCallFps(fps)
+        }
+    }
+
     fun generateSummaryForLatestCall() {
         ensureDataStreamsStarted()
         val latest = callLogs.value.firstOrNull()
@@ -3477,7 +3576,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         if (voiceHelperDelegate.isInitialized()) {
             voiceHelper.release()
         }
-        liveTranslationSync.stop()
+        if (liveTranslationSyncDelegate.isInitialized()) {
+            liveTranslationSync.stop()
+        }
         if (localCallClientDelegate.isInitialized()) {
             localCallClient.unbindKeepingServiceAlive()
         }

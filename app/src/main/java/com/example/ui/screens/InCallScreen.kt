@@ -103,6 +103,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -118,12 +119,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.sufer.callservice.R
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.example.audio.CallVoiceHelper
 import com.example.audio.NoiseReductionTelemetry
 import com.example.data.preferences.DialerSettingsState
+import com.example.localcall.DeviceVideoCapability
 import com.example.localcall.LocalVideoPreview
+import com.example.localcall.VideoCapabilityProbe
 import com.example.ui.ActiveCallState
 import com.example.ui.CallPhase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.example.ui.TranslatorSpeaker
 import com.example.ui.TranslatorUiState
 import com.example.ui.components.ContactPosterBackdrop
@@ -362,6 +372,7 @@ private fun LocalVideoStageBackdrop(
                 bitmap = remoteVideoFrame,
                 contentDescription = "Remote video from ${callState.contactName}",
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.Medium,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -493,6 +504,57 @@ private fun StandardInCallContent(
     val isLocalVideoStage = callState.isLocalCall && callState.isVideoCall
     val context = LocalContext.current
     var showMoreDrawer by remember { mutableStateOf(false) }
+    var showAudioRouteMenu by remember { mutableStateOf(false) }
+    var areVideoControlsVisible by rememberSaveable { mutableStateOf(true) }
+    var controlsInteractionTick by remember { mutableIntStateOf(0) }
+
+    val videoCapability by produceState(
+        initialValue = DeviceVideoCapability.DEFAULT_FALLBACK,
+        key1 = context
+    ) {
+        value = withContext(Dispatchers.IO) {
+            VideoCapabilityProbe.probe(context)
+        }
+    }
+    val activeVideoConfig = remember(
+        settings.videoCallResolution,
+        settings.videoCallFps,
+        callState.isFrontCamera,
+        callState.isBluetooth,
+        videoCapability
+    ) {
+        VideoCapabilityProbe.resolveCaptureConfig(
+            resolutionKey = settings.videoCallResolution,
+            requestedFps = settings.videoCallFps,
+            isFrontCamera = callState.isFrontCamera,
+            isBluetooth = callState.isBluetooth,
+            capability = videoCapability
+        )
+    }
+
+    LaunchedEffect(
+        isLocalVideoStage,
+        areVideoControlsVisible,
+        controlsInteractionTick,
+        showMoreDrawer,
+        callState.isDialpadOpen,
+        showAudioRouteMenu
+    ) {
+        if (!isLocalVideoStage) {
+            areVideoControlsVisible = true
+            return@LaunchedEffect
+        }
+        if (areVideoControlsVisible && !showMoreDrawer && !callState.isDialpadOpen && !showAudioRouteMenu) {
+            delay(4_000L)
+            areVideoControlsVisible = false
+        }
+    }
+
+    val showOverlayButtons = !isLocalVideoStage || areVideoControlsVisible || showMoreDrawer || callState.isDialpadOpen || showAudioRouteMenu
+    val registerControlInteraction: () -> Unit = {
+        areVideoControlsVisible = true
+        controlsInteractionTick++
+    }
 
     val formattedNumber = remember(callState.phoneNumber) {
         PhoneNumberUtils.formatNumber(callState.phoneNumber, Locale.getDefault().country) ?: callState.phoneNumber
@@ -521,6 +583,7 @@ private fun StandardInCallContent(
     }
 
     val toggleVideoWithPermission: () -> Unit = {
+        registerControlInteraction()
         if (callState.isLocalCall) {
             val hasCamera = ContextCompat.checkSelfPermission(
                 context,
@@ -538,6 +601,7 @@ private fun StandardInCallContent(
     }
 
     val togglePureVoice: () -> Unit = {
+        registerControlInteraction()
         if (!settings.aiNoiseReduction &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -547,7 +611,30 @@ private fun StandardInCallContent(
         }
     }
 
+    val stageTapInteraction = remember { MutableInteractionSource() }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        if (isLocalVideoStage) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = stageTapInteraction,
+                        indication = null
+                    ) {
+                        if (!areVideoControlsVisible) {
+                            areVideoControlsVisible = true
+                            controlsInteractionTick++
+                        } else if (showMoreDrawer) {
+                            showMoreDrawer = false
+                            controlsInteractionTick++
+                        } else if (!callState.isDialpadOpen && !showAudioRouteMenu) {
+                            areVideoControlsVisible = false
+                        }
+                    }
+                    .testTag("incall_video_stage_tap_surface")
+            )
+        }
         val isCompactHeight = maxHeight < 640.dp
         val isVeryCompactHeight = maxHeight < 520.dp
         val isNarrowWidth = maxWidth < 360.dp
@@ -589,89 +676,101 @@ private fun StandardInCallContent(
                 .padding(horizontal = if (isNarrowWidth) 16.dp else 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Utility Row: Minimize Call Chevron | SIM + HD + Timer/Status | Balance Spacer
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = if (isVeryCompactHeight) 2.dp else 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Top Utility Row: Minimize Call Chevron | SIM + HD + Timer/Status | Translator
+            AnimatedVisibility(
+                visible = showOverlayButtons,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
+                exit = fadeOut(tween(220)) + slideOutVertically(tween(200)) { -it / 3 }
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.22f))
-                        .border(0.8.dp, InCallGlassBorder, CircleShape)
-                        .clickable(onClick = onMinimizeCall)
-                        .testTag("incall_minimize_button"),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(top = if (isVeryCompactHeight) 2.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Minimize call",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color.Black.copy(alpha = 0.26f),
-                    border = BorderStroke(0.8.dp, InCallGlassBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.22f))
+                            .border(0.8.dp, InCallGlassBorder, CircleShape)
+                            .clickable {
+                                registerControlInteraction()
+                                onMinimizeCall()
+                            }
+                            .testTag("incall_minimize_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        SimBadge(slot = callState.simSlot, tint = Color.White.copy(alpha = 0.88f))
-                        if (callState.isHd) {
-                            HdBadge(tint = Color.White.copy(alpha = 0.88f))
-                        }
-                        if (callState.isConference) {
-                            Text(
-                                text = "Conference (${callState.conferenceParticipantCount.coerceAtLeast(2)})",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        Text(
-                            text = when {
-                                !isConnected -> stringResource(R.string.calling_status)
-                                callState.isOnHold -> "On Hold · ${formatCallTimer(callState.durationSeconds)}"
-                                else -> formatCallTimer(callState.durationSeconds)
-                            },
-                            color = if (callState.isOnHold) Color(0xFFFFD166) else Color.White.copy(alpha = 0.94f),
-                            style = TextStyle(
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFeatureSettings = "tnum"
-                            )
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Minimize call",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (callState.isTranslatorActive) DialerGreen.copy(alpha = 0.88f)
-                            else Color.Black.copy(alpha = 0.22f)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.Black.copy(alpha = 0.26f),
+                        border = BorderStroke(0.8.dp, InCallGlassBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SimBadge(slot = callState.simSlot, tint = Color.White.copy(alpha = 0.88f))
+                            if (callState.isHd) {
+                                HdBadge(tint = Color.White.copy(alpha = 0.88f))
+                            }
+                            if (callState.isConference) {
+                                Text(
+                                    text = "Conference (${callState.conferenceParticipantCount.coerceAtLeast(2)})",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    !isConnected -> stringResource(R.string.calling_status)
+                                    callState.isOnHold -> "On Hold · ${formatCallTimer(callState.durationSeconds)}"
+                                    else -> formatCallTimer(callState.durationSeconds)
+                                },
+                                color = if (callState.isOnHold) Color(0xFFFFD166) else Color.White.copy(alpha = 0.94f),
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum"
+                                )
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (callState.isTranslatorActive) DialerGreen.copy(alpha = 0.88f)
+                                else Color.Black.copy(alpha = 0.22f)
+                            )
+                            .border(0.8.dp, InCallGlassBorder, CircleShape)
+                            .clickable {
+                                registerControlInteraction()
+                                onOpenTranslator()
+                            }
+                            .testTag("incall_top_translator_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Translate,
+                            contentDescription = stringResource(R.string.real_time_call_translator),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
-                        .border(0.8.dp, InCallGlassBorder, CircleShape)
-                        .clickable(onClick = onOpenTranslator)
-                        .testTag("incall_top_translator_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Translate,
-                        contentDescription = stringResource(R.string.real_time_call_translator),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    }
                 }
             }
 
@@ -810,31 +909,48 @@ private fun StandardInCallContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = 10.dp)
                     ) {
-                        Text(
-                            text = callState.contactName,
-                            color = Color.White,
-                            fontSize = if (isVeryCompactHeight) 18.sp else 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val videoSubtitle = listOfNotNull(
-                            callState.operatorName?.takeIf { it.isNotBlank() },
-                            formattedNumber.takeIf { it.isNotBlank() && it != callState.contactName }
-                        ).joinToString(" · ")
-                        if (videoSubtitle.isNotEmpty()) {
-                            Text(
-                                text = videoSubtitle,
-                                color = Color.White.copy(alpha = 0.82f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showOverlayButtons,
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(220))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = callState.contactName,
+                                    color = Color.White,
+                                    fontSize = if (isVeryCompactHeight) 18.sp else 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val activePresetShort = when {
+                                    activeVideoConfig.longEdgePx >= 3840 -> "4K"
+                                    activeVideoConfig.longEdgePx >= 2560 -> "2K"
+                                    activeVideoConfig.longEdgePx >= 1920 -> "1080p"
+                                    activeVideoConfig.longEdgePx >= 1280 -> "720p"
+                                    activeVideoConfig.longEdgePx >= 640 -> "480p"
+                                    else -> "BT"
+                                }
+                                val videoSubtitle = listOfNotNull(
+                                    callState.operatorName?.takeIf { it.isNotBlank() },
+                                    "$activePresetShort · ${activeVideoConfig.targetFps}fps",
+                                    formattedNumber.takeIf { it.isNotBlank() && it != callState.contactName }
+                                ).joinToString(" · ")
+                                if (videoSubtitle.isNotEmpty()) {
+                                    Text(
+                                        text = videoSubtitle,
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -854,41 +970,56 @@ private fun StandardInCallContent(
                                 if (cameraGranted) {
                                     LocalVideoPreview(
                                         isFrontCamera = callState.isFrontCamera,
-                                        targetWidth = if (callState.isBluetooth) 160 else 320,
-                                        jpegQuality = if (callState.isBluetooth) 44 else 58,
-                                        minFrameIntervalMs = if (callState.isBluetooth) 190L else 75L,
+                                        targetWidth = activeVideoConfig.longEdgePx,
+                                        jpegQuality = activeVideoConfig.jpegQuality,
+                                        minFrameIntervalMs = activeVideoConfig.minFrameIntervalMs,
+                                        targetShortEdge = activeVideoConfig.shortEdgePx,
+                                        maxFrameBytes = activeVideoConfig.maxFrameBytes,
+                                        aeFpsRange = activeVideoConfig.aeFpsRange,
                                         modifier = Modifier.fillMaxSize(),
                                         onFrameCaptured = onSendLocalVideoFrame
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .minimumInteractiveComponentSize()
-                                            .clickable(onClick = onSwitchCamera)
-                                            .padding(6.dp)
-                                            .testTag("incall_pip_flip_camera"),
-                                        contentAlignment = Alignment.Center
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = showOverlayButtons,
+                                        enter = fadeIn(tween(160)),
+                                        exit = fadeOut(tween(180)),
+                                        modifier = Modifier.align(Alignment.BottomEnd)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                                .minimumInteractiveComponentSize()
+                                                .clickable {
+                                                    registerControlInteraction()
+                                                    onSwitchCamera()
+                                                }
+                                                .padding(6.dp)
+                                                .testTag("incall_pip_flip_camera"),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Cameraswitch,
-                                                contentDescription = "Switch camera",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.56f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Cameraswitch,
+                                                    contentDescription = "Switch camera",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .clickable { cameraPermLauncher.launch(Manifest.permission.CAMERA) }
+                                            .clickable {
+                                                registerControlInteraction()
+                                                cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                            }
                                             .padding(8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center
@@ -1003,7 +1134,7 @@ private fun StandardInCallContent(
 
             // Expandable Frosted "More" Menu right above the main control grid
             AnimatedVisibility(
-                visible = showMoreDrawer && !callState.isDialpadOpen,
+                visible = showOverlayButtons && showMoreDrawer && !callState.isDialpadOpen,
                 enter = fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 4 },
                 exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 4 }
             ) {
@@ -1025,6 +1156,7 @@ private fun StandardInCallContent(
                             icon = Icons.Outlined.Translate,
                             label = "Translator",
                             onClick = {
+                                registerControlInteraction()
                                 showMoreDrawer = false
                                 onOpenTranslator()
                             }
@@ -1042,6 +1174,7 @@ private fun StandardInCallContent(
                             icon = Icons.Filled.Person,
                             label = "Contacts",
                             onClick = {
+                                registerControlInteraction()
                                 showMoreDrawer = false
                                 onOpenContactsDuringCall()
                             }
@@ -1050,6 +1183,7 @@ private fun StandardInCallContent(
                             icon = Icons.Filled.ContentCopy,
                             label = "Copy",
                             onClick = {
+                                registerControlInteraction()
                                 showMoreDrawer = false
                                 onCopyNumber(callState.phoneNumber)
                             }
@@ -1058,198 +1192,10 @@ private fun StandardInCallContent(
                 }
             }
 
-            // Switch cleanly between Glass 3x2 Controls, Video Quick Dock, and Glass 3x4 DTMF Dialpad
-            AnimatedContent(
-                targetState = callState.isDialpadOpen,
-                transitionSpec = {
-                    (slideInVertically(tween(220)) { it / 6 } + fadeIn(tween(200))) togetherWith
-                        (slideOutVertically(tween(180)) { it / 6 } + fadeOut(tween(150)))
-                },
-                label = "incall_dialpad_transition"
-            ) { dialpadOpen ->
-                if (dialpadOpen) {
-                    InCallDtmfPad(
-                        enteredDigits = callState.dtmfDigits,
-                        keySize = dtmfKeySize,
-                        rowSpacing = if (isVeryCompactHeight) 6.dp else if (isCompactHeight) 9.dp else 12.dp,
-                        onDigit = onAppendDtmf
-                    )
-                } else if (isLocalVideoStage) {
-                    Surface(
-                        shape = RoundedCornerShape(26.dp),
-                        color = Color(0xBD0D1419),
-                        border = BorderStroke(1.dp, InCallGlassBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VideoDockCircleAction(
-                                icon = if (callState.isLocalVideoEnabled) Icons.Outlined.Videocam else Icons.Outlined.VideocamOff,
-                                label = if (callState.isLocalVideoEnabled) "Cam On" else "Cam Off",
-                                isActive = callState.isLocalVideoEnabled,
-                                tag = "incall_video_toggle_button",
-                                onClick = toggleVideoWithPermission
-                            )
-                            VideoDockCircleAction(
-                                icon = Icons.Filled.Cameraswitch,
-                                label = "Flip",
-                                isActive = false,
-                                enabled = callState.isLocalVideoEnabled,
-                                tag = "incall_switch_camera_button",
-                                onClick = onSwitchCamera
-                            )
-                            VideoDockCircleAction(
-                                icon = Icons.Filled.MicOff,
-                                label = if (callState.isMuted) "Muted" else "Mute",
-                                isActive = callState.isMuted,
-                                tag = "incall_mute_button",
-                                onClick = onToggleMute
-                            )
-                            VideoDockCircleAction(
-                                icon = Icons.Outlined.Translate,
-                                label = "Translate",
-                                isActive = callState.isTranslatorActive,
-                                tag = "incall_video_translator_button",
-                                onClick = onOpenTranslator
-                            )
-                            VideoDockCircleAction(
-                                icon = if (showMoreDrawer) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                label = "More",
-                                isActive = showMoreDrawer,
-                                tag = "incall_more_button",
-                                onClick = { showMoreDrawer = !showMoreDrawer }
-                            )
-                        }
-                    }
-                } else {
-                    val gridAlpha = if (isConnected || callState.isLocalCall) 1f else 0.48f
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .alpha(gridAlpha),
-                        verticalArrangement = Arrangement.spacedBy(
-                            if (isVeryCompactHeight) 6.dp else if (isCompactHeight) 10.dp else 18.dp
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            InCallGlassCircleAction(
-                                icon = Icons.Filled.GraphicEq,
-                                label = if (callState.isRecording) {
-                                    "Rec ${formatCallTimer(callState.recordingSeconds)}"
-                                } else {
-                                    "Record"
-                                },
-                                isActive = callState.isRecording,
-                                activeCircleColor = CallEndRed,
-                                activeIconColor = Color.White,
-                                enabled = isConnected,
-                                circleSize = actionSize,
-                                iconSize = actionIconSize,
-                                containerWidth = columnWidth,
-                                tag = "incall_record_button",
-                                onClick = onToggleRecording
-                            )
-                            InCallGlassCircleAction(
-                                icon = Icons.Filled.MicOff,
-                                label = if (callState.isMuted) "Muted" else "Mute",
-                                isActive = callState.isMuted,
-                                enabled = true,
-                                circleSize = actionSize,
-                                iconSize = actionIconSize,
-                                containerWidth = columnWidth,
-                                tag = "incall_mute_button",
-                                onClick = onToggleMute
-                            )
-                            if (callState.isLocalCall) {
-                                InCallGlassCircleAction(
-                                    icon = if (callState.isLocalVideoEnabled) Icons.Outlined.VideocamOff else Icons.Outlined.Videocam,
-                                    label = "Video",
-                                    isActive = callState.isVideoCall,
-                                    enabled = true,
-                                    circleSize = actionSize,
-                                    iconSize = actionIconSize,
-                                    containerWidth = columnWidth,
-                                    tag = "incall_video_toggle_button",
-                                    onClick = toggleVideoWithPermission
-                                )
-                            } else {
-                                InCallGlassCircleAction(
-                                    icon = if (callState.hasSecondCall) Icons.Filled.SwapCalls else Icons.Filled.Pause,
-                                    label = when {
-                                        callState.hasSecondCall -> "Swap"
-                                        callState.isOnHold -> "Resume"
-                                        else -> "Hold"
-                                    },
-                                    isActive = callState.isOnHold,
-                                    enabled = isConnected && (callState.canHold || callState.hasSecondCall),
-                                    circleSize = actionSize,
-                                    iconSize = actionIconSize,
-                                    containerWidth = columnWidth,
-                                    tag = "incall_hold_button",
-                                    onClick = onToggleHold
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            PureVoiceGlassAction(
-                                isActive = settings.aiNoiseReduction,
-                                circleSize = actionSize,
-                                containerWidth = columnWidth,
-                                onClick = togglePureVoice,
-                                tag = "incall_pure_voice_button"
-                            )
-                            InCallGlassCircleAction(
-                                icon = if (callState.canMergeCalls) Icons.Filled.CallMerge else Icons.Filled.Add,
-                                label = if (callState.canMergeCalls) "Merge" else "Add Call",
-                                isActive = false,
-                                enabled = isConnected && !callState.isLocalCall,
-                                circleSize = actionSize,
-                                iconSize = actionIconSize,
-                                containerWidth = columnWidth,
-                                tag = "incall_add_call_button",
-                                onClick = {
-                                    if (callState.canMergeCalls) {
-                                        onMergeCalls()
-                                    } else {
-                                        onOpenContactsDuringCall()
-                                    }
-                                }
-                            )
-                            InCallGlassCircleAction(
-                                icon = if (showMoreDrawer) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                label = "More",
-                                isActive = showMoreDrawer,
-                                enabled = true,
-                                circleSize = actionSize,
-                                iconSize = actionIconSize,
-                                containerWidth = columnWidth,
-                                tag = "incall_more_button",
-                                onClick = { showMoreDrawer = !showMoreDrawer }
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 8.dp else if (isCompactHeight) 14.dp else 24.dp))
-
-            // Bottom Persistent Row (Audio Route Glass Circle | Coral Red End Call Circle | 9-Dot Dialpad Glass Circle)
+            // Bottom Action Dock & Persistent End Bar (auto-hides after 4s in video calls, tap anywhere to show)
             val hasBluetooth = (callState.supportedAudioRoutes and CallAudioState.ROUTE_BLUETOOTH) != 0
             val hasWiredHeadset = ((callState.supportedAudioRoutes and CallAudioState.ROUTE_WIRED_HEADSET) != 0) ||
                 callState.isWiredHeadset
-            var showAudioRouteMenu by remember { mutableStateOf(false) }
             val audioRouteHighlighted = callState.isSpeakerOn || callState.isBluetooth || callState.isWiredHeadset
             val audioRouteIcon = when {
                 callState.isBluetooth -> Icons.Filled.BluetoothAudio
@@ -1263,151 +1209,378 @@ private fun StandardInCallContent(
                 else -> "Speaker"
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = if (isVeryCompactHeight) 8.dp else if (isCompactHeight) 14.dp else 26.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = showOverlayButtons,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 4 },
+                exit = fadeOut(tween(220)) + slideOutVertically(tween(200)) { it / 4 }
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(actionSize)
-                                .clip(CircleShape)
-                                .background(if (audioRouteHighlighted) Color.White else InCallGlassSurface)
-                                .border(1.dp, InCallGlassBorder, CircleShape)
-                                .clickable {
-                                    if (hasBluetooth || hasWiredHeadset) {
-                                        showAudioRouteMenu = true
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Switch cleanly between Glass 3x2 Controls, Video Quick Dock, and Glass 3x4 DTMF Dialpad
+                    AnimatedContent(
+                        targetState = callState.isDialpadOpen,
+                        transitionSpec = {
+                            (slideInVertically(tween(220)) { it / 6 } + fadeIn(tween(200))) togetherWith
+                                (slideOutVertically(tween(180)) { it / 6 } + fadeOut(tween(150)))
+                        },
+                        label = "incall_dialpad_transition"
+                    ) { dialpadOpen ->
+                        if (dialpadOpen) {
+                            InCallDtmfPad(
+                                enteredDigits = callState.dtmfDigits,
+                                keySize = dtmfKeySize,
+                                rowSpacing = if (isVeryCompactHeight) 6.dp else if (isCompactHeight) 9.dp else 12.dp,
+                                onDigit = {
+                                    registerControlInteraction()
+                                    onAppendDtmf(it)
+                                }
+                            )
+                        } else if (isLocalVideoStage) {
+                            Surface(
+                                shape = RoundedCornerShape(26.dp),
+                                color = Color(0xBD0D1419),
+                                border = BorderStroke(1.dp, InCallGlassBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("incall_video_controls_dock")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VideoDockCircleAction(
+                                        icon = if (callState.isLocalVideoEnabled) Icons.Outlined.Videocam else Icons.Outlined.VideocamOff,
+                                        label = if (callState.isLocalVideoEnabled) "Cam On" else "Cam Off",
+                                        isActive = callState.isLocalVideoEnabled,
+                                        tag = "incall_video_toggle_button",
+                                        onClick = toggleVideoWithPermission
+                                    )
+                                    VideoDockCircleAction(
+                                        icon = Icons.Filled.Cameraswitch,
+                                        label = "Flip",
+                                        isActive = false,
+                                        enabled = callState.isLocalVideoEnabled,
+                                        tag = "incall_switch_camera_button",
+                                        onClick = {
+                                            registerControlInteraction()
+                                            onSwitchCamera()
+                                        }
+                                    )
+                                    VideoDockCircleAction(
+                                        icon = Icons.Filled.MicOff,
+                                        label = if (callState.isMuted) "Muted" else "Mute",
+                                        isActive = callState.isMuted,
+                                        tag = "incall_mute_button",
+                                        onClick = {
+                                            registerControlInteraction()
+                                            onToggleMute()
+                                        }
+                                    )
+                                    VideoDockCircleAction(
+                                        icon = Icons.Outlined.Translate,
+                                        label = "Translate",
+                                        isActive = callState.isTranslatorActive,
+                                        tag = "incall_video_translator_button",
+                                        onClick = {
+                                            registerControlInteraction()
+                                            onOpenTranslator()
+                                        }
+                                    )
+                                    VideoDockCircleAction(
+                                        icon = if (showMoreDrawer) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                        label = "More",
+                                        isActive = showMoreDrawer,
+                                        tag = "incall_more_button",
+                                        onClick = {
+                                            registerControlInteraction()
+                                            showMoreDrawer = !showMoreDrawer
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
+                            val gridAlpha = if (isConnected || callState.isLocalCall) 1f else 0.48f
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .alpha(gridAlpha),
+                                verticalArrangement = Arrangement.spacedBy(
+                                    if (isVeryCompactHeight) 6.dp else if (isCompactHeight) 10.dp else 18.dp
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    InCallGlassCircleAction(
+                                        icon = Icons.Filled.GraphicEq,
+                                        label = if (callState.isRecording) {
+                                            "Rec ${formatCallTimer(callState.recordingSeconds)}"
+                                        } else {
+                                            "Record"
+                                        },
+                                        isActive = callState.isRecording,
+                                        activeCircleColor = CallEndRed,
+                                        activeIconColor = Color.White,
+                                        enabled = isConnected,
+                                        circleSize = actionSize,
+                                        iconSize = actionIconSize,
+                                        containerWidth = columnWidth,
+                                        tag = "incall_record_button",
+                                        onClick = onToggleRecording
+                                    )
+                                    InCallGlassCircleAction(
+                                        icon = Icons.Filled.MicOff,
+                                        label = if (callState.isMuted) "Muted" else "Mute",
+                                        isActive = callState.isMuted,
+                                        enabled = true,
+                                        circleSize = actionSize,
+                                        iconSize = actionIconSize,
+                                        containerWidth = columnWidth,
+                                        tag = "incall_mute_button",
+                                        onClick = onToggleMute
+                                    )
+                                    if (callState.isLocalCall) {
+                                        InCallGlassCircleAction(
+                                            icon = if (callState.isLocalVideoEnabled) Icons.Outlined.VideocamOff else Icons.Outlined.Videocam,
+                                            label = "Video",
+                                            isActive = callState.isVideoCall,
+                                            enabled = true,
+                                            circleSize = actionSize,
+                                            iconSize = actionIconSize,
+                                            containerWidth = columnWidth,
+                                            tag = "incall_video_toggle_button",
+                                            onClick = toggleVideoWithPermission
+                                        )
                                     } else {
-                                        onToggleSpeaker()
+                                        InCallGlassCircleAction(
+                                            icon = if (callState.hasSecondCall) Icons.Filled.SwapCalls else Icons.Filled.Pause,
+                                            label = when {
+                                                callState.hasSecondCall -> "Swap"
+                                                callState.isOnHold -> "Resume"
+                                                else -> "Hold"
+                                            },
+                                            isActive = callState.isOnHold,
+                                            enabled = isConnected && (callState.canHold || callState.hasSecondCall),
+                                            circleSize = actionSize,
+                                            iconSize = actionIconSize,
+                                            containerWidth = columnWidth,
+                                            tag = "incall_hold_button",
+                                            onClick = onToggleHold
+                                        )
                                     }
                                 }
-                                .testTag("incall_speaker_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = audioRouteIcon,
-                                contentDescription = audioRouteLabel,
-                                tint = if (audioRouteHighlighted) InCallPlumTop else Color.White,
-                                modifier = Modifier.size(actionIconSize)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
-                        Text(
-                            text = audioRouteLabel,
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showAudioRouteMenu,
-                        onDismissRequest = { showAudioRouteMenu = false }
-                    ) {
-                        if (hasBluetooth) {
-                            DropdownMenuItem(
-                                text = { Text("Bluetooth Audio") },
-                                leadingIcon = { Icon(Icons.Filled.BluetoothAudio, contentDescription = null) },
-                                trailingIcon = if (callState.isBluetooth) {
-                                    { Icon(Icons.Filled.Check, contentDescription = null) }
-                                } else null,
-                                onClick = {
-                                    showAudioRouteMenu = false
-                                    onSelectAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
-                                }
-                            )
-                        }
-                        if (hasWiredHeadset) {
-                            DropdownMenuItem(
-                                text = { Text("Wired Headset") },
-                                leadingIcon = { Icon(Icons.Filled.Headset, contentDescription = null) },
-                                trailingIcon = if (callState.isWiredHeadset) {
-                                    { Icon(Icons.Filled.Check, contentDescription = null) }
-                                } else null,
-                                onClick = {
-                                    showAudioRouteMenu = false
-                                    onSelectAudioRoute(CallAudioState.ROUTE_WIRED_HEADSET)
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Speaker") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null) },
-                            trailingIcon = if (callState.isSpeakerOn) {
-                                { Icon(Icons.Filled.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                showAudioRouteMenu = false
-                                onSelectAudioRoute(CallAudioState.ROUTE_SPEAKER)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Phone Earpiece") },
-                            leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
-                            trailingIcon = if (!callState.isSpeakerOn && !callState.isBluetooth && !callState.isWiredHeadset) {
-                                { Icon(Icons.Filled.Check, contentDescription = null) }
-                            } else null,
-                            onClick = {
-                                showAudioRouteMenu = false
-                                onSelectAudioRoute(CallAudioState.ROUTE_EARPIECE)
-                            }
-                        )
-                    }
-                }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(endButtonSize)
-                            .clip(CircleShape)
-                            .background(CallEndRed)
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                            .clickable(onClick = onEndCall)
-                            .testTag("incall_end_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CallEnd,
-                            contentDescription = "End Call",
-                            tint = Color.White,
-                            modifier = Modifier.size(if (isVeryCompactHeight) 24.dp else 32.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
-                    Text(
-                        text = "End",
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
-                    )
-                }
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(actionSize)
-                            .clip(CircleShape)
-                            .background(if (callState.isDialpadOpen) Color.White else InCallGlassSurface)
-                            .border(1.dp, InCallGlassBorder, CircleShape)
-                            .clickable {
-                                showMoreDrawer = false
-                                onToggleDialpad()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    PureVoiceGlassAction(
+                                        isActive = settings.aiNoiseReduction,
+                                        circleSize = actionSize,
+                                        containerWidth = columnWidth,
+                                        onClick = togglePureVoice,
+                                        tag = "incall_pure_voice_button"
+                                    )
+                                    InCallGlassCircleAction(
+                                        icon = if (callState.canMergeCalls) Icons.Filled.CallMerge else Icons.Filled.Add,
+                                        label = if (callState.canMergeCalls) "Merge" else "Add Call",
+                                        isActive = false,
+                                        enabled = isConnected && !callState.isLocalCall,
+                                        circleSize = actionSize,
+                                        iconSize = actionIconSize,
+                                        containerWidth = columnWidth,
+                                        tag = "incall_add_call_button",
+                                        onClick = {
+                                            if (callState.canMergeCalls) {
+                                                onMergeCalls()
+                                            } else {
+                                                onOpenContactsDuringCall()
+                                            }
+                                        }
+                                    )
+                                    InCallGlassCircleAction(
+                                        icon = if (showMoreDrawer) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                        label = "More",
+                                        isActive = showMoreDrawer,
+                                        enabled = true,
+                                        circleSize = actionSize,
+                                        iconSize = actionIconSize,
+                                        containerWidth = columnWidth,
+                                        tag = "incall_more_button",
+                                        onClick = { showMoreDrawer = !showMoreDrawer }
+                                    )
+                                }
                             }
-                            .testTag("incall_dialpad_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        DialpadNineDotsIcon(
-                            tint = if (callState.isDialpadOpen) InCallPlumTop else Color.White,
-                            modifier = Modifier.size(if (isVeryCompactHeight) 20.dp else 26.dp)
-                        )
+                        }
                     }
-                    Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
-                    Text(
-                        text = "Keypad",
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
-                    )
+
+                    Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 8.dp else if (isCompactHeight) 14.dp else 24.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = if (isVeryCompactHeight) 8.dp else if (isCompactHeight) 14.dp else 26.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(actionSize)
+                                        .clip(CircleShape)
+                                        .background(if (audioRouteHighlighted) Color.White else InCallGlassSurface)
+                                        .border(1.dp, InCallGlassBorder, CircleShape)
+                                        .clickable {
+                                            registerControlInteraction()
+                                            if (hasBluetooth || hasWiredHeadset) {
+                                                showAudioRouteMenu = true
+                                            } else {
+                                                onToggleSpeaker()
+                                            }
+                                        }
+                                        .testTag("incall_speaker_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = audioRouteIcon,
+                                        contentDescription = audioRouteLabel,
+                                        tint = if (audioRouteHighlighted) InCallPlumTop else Color.White,
+                                        modifier = Modifier.size(actionIconSize)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
+                                Text(
+                                    text = audioRouteLabel,
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAudioRouteMenu,
+                                onDismissRequest = {
+                                    showAudioRouteMenu = false
+                                    registerControlInteraction()
+                                }
+                            ) {
+                                if (hasBluetooth) {
+                                    DropdownMenuItem(
+                                        text = { Text("Bluetooth Audio") },
+                                        leadingIcon = { Icon(Icons.Filled.BluetoothAudio, contentDescription = null) },
+                                        trailingIcon = if (callState.isBluetooth) {
+                                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                                        } else null,
+                                        onClick = {
+                                            showAudioRouteMenu = false
+                                            registerControlInteraction()
+                                            onSelectAudioRoute(CallAudioState.ROUTE_BLUETOOTH)
+                                        }
+                                    )
+                                }
+                                if (hasWiredHeadset) {
+                                    DropdownMenuItem(
+                                        text = { Text("Wired Headset") },
+                                        leadingIcon = { Icon(Icons.Filled.Headset, contentDescription = null) },
+                                        trailingIcon = if (callState.isWiredHeadset) {
+                                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                                        } else null,
+                                        onClick = {
+                                            showAudioRouteMenu = false
+                                            registerControlInteraction()
+                                            onSelectAudioRoute(CallAudioState.ROUTE_WIRED_HEADSET)
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Speaker") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null) },
+                                    trailingIcon = if (callState.isSpeakerOn) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showAudioRouteMenu = false
+                                        registerControlInteraction()
+                                        onSelectAudioRoute(CallAudioState.ROUTE_SPEAKER)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Phone Earpiece") },
+                                    leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null) },
+                                    trailingIcon = if (!callState.isSpeakerOn && !callState.isBluetooth && !callState.isWiredHeadset) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = {
+                                        showAudioRouteMenu = false
+                                        registerControlInteraction()
+                                        onSelectAudioRoute(CallAudioState.ROUTE_EARPIECE)
+                                    }
+                                )
+                            }
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(endButtonSize)
+                                    .clip(CircleShape)
+                                    .background(CallEndRed)
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                    .clickable {
+                                        registerControlInteraction()
+                                        onEndCall()
+                                    }
+                                    .testTag("incall_end_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CallEnd,
+                                    contentDescription = "End Call",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(if (isVeryCompactHeight) 24.dp else 32.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
+                            Text(
+                                text = "End",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
+                            )
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(actionSize)
+                                    .clip(CircleShape)
+                                    .background(if (callState.isDialpadOpen) Color.White else InCallGlassSurface)
+                                    .border(1.dp, InCallGlassBorder, CircleShape)
+                                    .clickable {
+                                        registerControlInteraction()
+                                        showMoreDrawer = false
+                                        onToggleDialpad()
+                                    }
+                                    .testTag("incall_dialpad_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                DialpadNineDotsIcon(
+                                    tint = if (callState.isDialpadOpen) InCallPlumTop else Color.White,
+                                    modifier = Modifier.size(if (isVeryCompactHeight) 20.dp else 26.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(if (isVeryCompactHeight) 3.dp else 6.dp))
+                            Text(
+                                text = "Keypad",
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = if (isVeryCompactHeight) 11.sp else 12.sp
+                            )
+                        }
+                    }
                 }
             }
         }

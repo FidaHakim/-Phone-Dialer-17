@@ -74,7 +74,9 @@ data class DialerSettingsState(
     val posterPhotoUri: String = "",
     val posterBlurEnabled: Boolean = true,
     val myPhoneNumber: String = "",
-    val translationPairCode: String = ""
+    val translationPairCode: String = "",
+    val videoCallResolution: String = com.example.localcall.VideoResolutionPreset.AUTO.key,
+    val videoCallFps: Int = 0
 )
 
 class DialerSettingsStore(private val context: Context) {
@@ -126,6 +128,8 @@ class DialerSettingsStore(private val context: Context) {
         val POSTER_BLUR_ENABLED = booleanPreferencesKey("poster_blur_enabled")
         val MY_PHONE_NUMBER = stringPreferencesKey("my_phone_number")
         val TRANSLATION_PAIR_CODE = stringPreferencesKey("translation_pair_code")
+        val VIDEO_CALL_RESOLUTION = stringPreferencesKey("video_call_resolution")
+        val VIDEO_CALL_FPS = intPreferencesKey("video_call_fps")
     }
 
     val settingsFlow: Flow<DialerSettingsState> = context.dialerDataStore.data.map { prefs ->
@@ -185,7 +189,10 @@ class DialerSettingsStore(private val context: Context) {
             posterPhotoUri = prefs[Keys.POSTER_PHOTO_URI] ?: "",
             posterBlurEnabled = prefs[Keys.POSTER_BLUR_ENABLED] ?: true,
             myPhoneNumber = prefs[Keys.MY_PHONE_NUMBER] ?: "",
-            translationPairCode = prefs[Keys.TRANSLATION_PAIR_CODE] ?: ""
+            translationPairCode = prefs[Keys.TRANSLATION_PAIR_CODE] ?: "",
+            videoCallResolution = prefs[Keys.VIDEO_CALL_RESOLUTION]
+                ?: com.example.localcall.VideoResolutionPreset.AUTO.key,
+            videoCallFps = prefs[Keys.VIDEO_CALL_FPS] ?: 0
         )
     }
 
@@ -273,6 +280,16 @@ class DialerSettingsStore(private val context: Context) {
             it[Keys.MY_PHONE_NUMBER] = myPhoneNumber.trim()
             it[Keys.TRANSLATION_PAIR_CODE] = pairCode.trim()
         }
+    }
+
+    suspend fun updateVideoCallResolution(resolutionKey: String) {
+        val normalized = com.example.localcall.VideoResolutionPreset.fromKey(resolutionKey).key
+        context.dialerDataStore.edit { it[Keys.VIDEO_CALL_RESOLUTION] = normalized }
+    }
+
+    suspend fun updateVideoCallFps(fps: Int) {
+        val normalized = com.example.localcall.VideoFpsPreset.fromFps(fps).fps
+        context.dialerDataStore.edit { it[Keys.VIDEO_CALL_FPS] = normalized }
     }
 
     suspend fun updateContactPosterSettings(

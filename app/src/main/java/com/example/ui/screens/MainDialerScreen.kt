@@ -102,6 +102,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -533,7 +534,22 @@ fun MainDialerScreen(
         pageCount = { 2 }
     )
 
+    var pagerBeyondViewportCount by remember {
+        mutableIntStateOf(if (selectedTab == MainTab.CONTACTS) 1 else 0)
+    }
+
+    LaunchedEffect(Unit) {
+        if (pagerBeyondViewportCount == 0) {
+            withFrameNanos { }
+            delay(600L)
+            pagerBeyondViewportCount = 1
+        }
+    }
+
     LaunchedEffect(selectedTab) {
+        if (selectedTab == MainTab.CONTACTS && pagerBeyondViewportCount == 0) {
+            pagerBeyondViewportCount = 1
+        }
         val targetPage = when (selectedTab) {
             MainTab.RECENTS -> 0
             MainTab.CONTACTS -> 1
@@ -551,7 +567,7 @@ fun MainDialerScreen(
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = false,
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount = pagerBeyondViewportCount,
             key = { it },
             modifier = Modifier.fillMaxSize()
         ) { page ->

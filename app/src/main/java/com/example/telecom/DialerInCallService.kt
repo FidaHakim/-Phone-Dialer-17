@@ -69,8 +69,12 @@ class DialerInCallService : InCallService() {
         TelecomCallBridge.registerSnapshotUpdateCallback { snap ->
             mainHandler.post {
                 if (snap == null || snap.status != TelecomCallStatus.RINGING) {
+                    if (!snap.isAlive()) {
+                        lastLaunchedCallKey = null
+                    }
                     clearWakeRetries()
                     releaseIncomingScreenWakeLock()
+                    releaseProximityWakeLock()
                     CallNotificationHelper.postOrUpdateForSnapshot(this, snap)
                 } else {
                     maybeLaunchCallSessionForSnapshot(snap, fromCallAdded = false)
@@ -222,16 +226,14 @@ class DialerInCallService : InCallService() {
             val wl = incomingScreenWakeLock ?: runCatching {
                 pm.newWakeLock(
                     PowerManager.FULL_WAKE_LOCK or
-                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                        PowerManager.ON_AFTER_RELEASE,
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP,
                     "com.sufer.callservice:TelecomIncomingWake"
                 )
             }.getOrElse {
                 runCatching {
                     pm.newWakeLock(
                         PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                            PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                            PowerManager.ON_AFTER_RELEASE,
+                            PowerManager.ACQUIRE_CAUSES_WAKEUP,
                         "com.sufer.callservice:TelecomIncomingWake"
                     )
                 }.getOrElse {

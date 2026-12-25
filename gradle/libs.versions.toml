@@ -38,6 +38,7 @@ robolectric = "4.16.1"
 secretsGradlePlugin = "2.0.1"
 credentials = "1.5.0"
 googleid = "1.1.1"
+profileinstaller = "1.4.1"
 
 
 [libraries]
@@ -89,6 +90,7 @@ googleid = { group = "com.google.android.libraries.identity.googleid", name = "g
 libphonenumber = { group = "com.googlecode.libphonenumber", name = "libphonenumber", version = "9.0.45" }
 libphonenumber-geocoder = { group = "com.googlecode.libphonenumber", name = "geocoder", version = "3.44" }
 libphonenumber-carrier = { group = "com.googlecode.libphonenumber", name = "carrier", version = "2.44" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 
 [plugins]
