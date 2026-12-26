@@ -44,6 +44,8 @@ internal object LocalCallIpc {
     const val MSG_SET_SELF_PHONE_NUMBER = 19
     const val MSG_BIND_CONTACT_DEVICE = 20
     const val MSG_REFRESH_PEERS = 21
+    const val MSG_TOGGLE_RECORDING = 22
+    const val MSG_SET_RECORDING = 23
 
     // Service (:localcall) -> Client
     const val EVENT_SESSION_STATE = 101
@@ -69,6 +71,9 @@ internal object LocalCallIpc {
     const val KEY_IS_LOCAL_VIDEO = "is_local_video"
     const val KEY_IS_REMOTE_VIDEO = "is_remote_video"
     const val KEY_IS_FRONT_CAMERA = "is_front_camera"
+    const val KEY_IS_RECORDING = "is_recording"
+    const val KEY_RECORDING_SECONDS = "recording_seconds"
+    const val KEY_AUTO_RECORD_CALLS = "auto_record_calls"
     const val KEY_VIDEO_FRAME = "video_frame"
     const val KEY_MIC_YIELDED = "mic_yielded"
     const val KEY_STATUS_DETAIL = "status_detail"
@@ -128,6 +133,8 @@ internal object LocalCallIpc {
         putBoolean(KEY_IS_LOCAL_VIDEO, session.isLocalVideoEnabled)
         putBoolean(KEY_IS_REMOTE_VIDEO, session.isRemoteVideoEnabled)
         putBoolean(KEY_IS_FRONT_CAMERA, session.isFrontCamera)
+        putBoolean(KEY_IS_RECORDING, session.isRecording)
+        putInt(KEY_RECORDING_SECONDS, session.recordingSeconds)
         putString(KEY_STATUS_DETAIL, session.statusDetail)
     }
 
@@ -156,6 +163,8 @@ internal object LocalCallIpc {
             isLocalVideoEnabled = bundle.getBoolean(KEY_IS_LOCAL_VIDEO, false),
             isRemoteVideoEnabled = bundle.getBoolean(KEY_IS_REMOTE_VIDEO, false),
             isFrontCamera = bundle.getBoolean(KEY_IS_FRONT_CAMERA, true),
+            isRecording = bundle.getBoolean(KEY_IS_RECORDING, false),
+            recordingSeconds = bundle.getInt(KEY_RECORDING_SECONDS, 0),
             statusDetail = bundle.getString(KEY_STATUS_DETAIL).orEmpty()
         )
     }

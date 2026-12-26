@@ -33,8 +33,8 @@ class StableVoiceAndTranslationTest {
 
     @Test
     fun appVersionMatchesExpectedReleaseVersion() {
-        assertEquals("7.3.5.467", BuildConfig.VERSION_NAME)
-        assertEquals(70305467, BuildConfig.VERSION_CODE)
+        assertEquals("7.3.6.148", BuildConfig.VERSION_NAME)
+        assertEquals(70306148, BuildConfig.VERSION_CODE)
     }
 
     @Test

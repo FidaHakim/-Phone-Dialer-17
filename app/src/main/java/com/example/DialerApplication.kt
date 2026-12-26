@@ -66,4 +66,28 @@ class DialerApplication : Application() {
         }
         return processName.isNullOrBlank() || processName == packageName
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!isMainProcess()) return
+        when {
+            level == TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == TRIM_MEMORY_RUNNING_LOW ||
+                level >= TRIM_MEMORY_COMPLETE -> {
+                com.example.ui.components.ContactPhotoCache.trimAll()
+                com.example.ui.components.trimContactPosterCache()
+            }
+            level >= TRIM_MEMORY_MODERATE -> {
+                com.example.ui.components.ContactPhotoCache.trimHalf()
+                com.example.ui.components.trimContactPosterCacheHalf()
+            }
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (!isMainProcess()) return
+        com.example.ui.components.ContactPhotoCache.trimAll()
+        com.example.ui.components.trimContactPosterCache()
+    }
 }

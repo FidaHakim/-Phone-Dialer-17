@@ -80,8 +80,21 @@ class LocalCallClient(private val context: Context) {
     private var lastVoicePresetName: String = VoiceExtrasPreset.NATURAL.name
     private val pendingVideoFrame = AtomicReference<ByteArray?>(null)
     private val videoDecodeRunning = AtomicBoolean(false)
+    private val useCompactVideoBitmap: Boolean by lazy {
+        runCatching {
+            val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            if (am?.isLowRamDevice == true) return@runCatching true
+            if (am != null) {
+                val info = android.app.ActivityManager.MemoryInfo()
+                am.getMemoryInfo(info)
+                val totalRamMb = info.totalMem / (1024L * 1024L)
+                if (totalRamMb in 1L..4600L) return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+    }
     private val crispDecodeOptions = BitmapFactory.Options().apply {
-        inPreferredConfig = Bitmap.Config.ARGB_8888
+        inPreferredConfig = if (useCompactVideoBitmap) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         inScaled = false
     }
 
@@ -328,6 +341,17 @@ class LocalCallClient(private val context: Context) {
         sendCommand(LocalCallIpc.MSG_TOGGLE_SPEAKER)
     }
 
+    fun toggleRecording() {
+        sendCommand(LocalCallIpc.MSG_TOGGLE_RECORDING)
+    }
+
+    fun setRecordingEnabled(enabled: Boolean) {
+        sendCommand(
+            LocalCallIpc.MSG_SET_RECORDING,
+            Bundle().apply { putBoolean(LocalCallIpc.KEY_IS_RECORDING, enabled) }
+        )
+    }
+
     fun toggleLocalVideo(enabled: Boolean? = null) {
         val bundle = Bundle().apply {
             if (enabled != null) putBoolean(LocalCallIpc.KEY_IS_LOCAL_VIDEO, enabled)
@@ -375,6 +399,19 @@ class LocalCallClient(private val context: Context) {
                         )
                         if (bmp != null) {
                             _remoteVideoFrame.value = bmp.asImageBitmap()
+                        }
+                    } catch (_: OutOfMemoryError) {
+                        com.example.ui.components.ContactPhotoCache.trimAll()
+                        com.example.ui.components.trimContactPosterCache()
+                        runCatching {
+                            val fallbackOpts = BitmapFactory.Options().apply {
+                                inPreferredConfig = Bitmap.Config.RGB_565
+                                inSampleSize = 2
+                                inScaled = false
+                            }
+                            BitmapFactory.decodeByteArray(nextBytes, 0, nextBytes.size, fallbackOpts)?.let {
+                                _remoteVideoFrame.value = it.asImageBitmap()
+                            }
                         }
                     } catch (_: Throwable) {
                     }

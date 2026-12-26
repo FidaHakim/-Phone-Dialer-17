@@ -89,6 +89,7 @@ import com.example.ui.screens.DialerCustomizeScreen
 import com.example.ui.screens.EditContactScreen
 import com.example.ui.screens.InCallScreen
 import com.example.ui.screens.MainDialerScreen
+import com.example.ui.screens.RecordedCallsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SimNetworkSettingsScreen
 import com.example.ui.screens.SoundsVibrationScreen
@@ -115,6 +116,7 @@ object DialerRoutes {
     const val SPEED_DIAL = "speed_dial"
     const val ACCESSIBILITY = "accessibility"
     const val AI_FEATURES = "ai_features"
+    const val RECORDED_CALLS = "recorded_calls"
     const val ABOUT = "about"
 }
 
@@ -583,6 +585,10 @@ fun DialerAppRoot(
             }
 
             composable(DialerRoutes.SETTINGS) {
+                val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    viewModel.refreshRecordings()
+                }
                 SettingsScreen(
                     settings = settings,
                     onBack = { navController.popBackStack() },
@@ -597,7 +603,29 @@ fun DialerAppRoot(
                     onNavigateCarrierFeatures = { navController.navigate(DialerRoutes.CARRIER) },
                     onNavigateAbout = { navController.navigate(DialerRoutes.ABOUT) },
                     onNavigateAiFeatures = { navController.navigate(DialerRoutes.AI_FEATURES) },
+                    onNavigateRecordedCalls = { navController.navigate(DialerRoutes.RECORDED_CALLS) },
+                    recordedCallsCount = recordings.size,
                     registeredSimNumbers = registeredSimNumbers
+                )
+            }
+
+            composable(DialerRoutes.RECORDED_CALLS) {
+                val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+                val playbackState by viewModel.recordingPlaybackState.collectAsStateWithLifecycle()
+                RecordedCallsScreen(
+                    settings = settings,
+                    recordings = recordings,
+                    playbackState = playbackState,
+                    onBack = { navController.popBackStack() },
+                    onRefresh = viewModel::refreshRecordings,
+                    onToggleAutoRecord = { enabled ->
+                        viewModel.updateSettingBoolean("auto_record_calls", enabled)
+                    },
+                    onTogglePlayPause = viewModel::togglePlayPauseRecording,
+                    onStopPlayback = viewModel::stopRecordingPlayback,
+                    onSeekPlayback = viewModel::seekRecordingPlayback,
+                    onShareRecording = viewModel::shareRecording,
+                    onDeleteRecording = viewModel::deleteRecording
                 )
             }
 

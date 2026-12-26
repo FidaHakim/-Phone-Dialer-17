@@ -291,9 +291,10 @@ fun ContactPosterBackdrop(
                             }
                         }
                     }
-                    if (photoBitmap != null) {
+                    val currentPhoto = photoBitmap
+                    if (currentPhoto != null) {
                         Image(
-                            bitmap = photoBitmap!!,
+                            bitmap = currentPhoto,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -524,9 +525,10 @@ fun ContactPosterHeroAvatar(
             ),
         contentAlignment = Alignment.Center
     ) {
-        if (decodedPhoto != null) {
+        val currentDecoded = decodedPhoto
+        if (currentDecoded != null) {
             Image(
-                bitmap = decodedPhoto!!,
+                bitmap = currentDecoded,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

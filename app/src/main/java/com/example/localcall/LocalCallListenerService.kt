@@ -165,6 +165,11 @@ class LocalCallListenerService : Service() {
 
                 LocalCallIpc.MSG_TOGGLE_MUTE -> engine.toggleMute()
                 LocalCallIpc.MSG_TOGGLE_SPEAKER -> engine.toggleSpeaker()
+                LocalCallIpc.MSG_TOGGLE_RECORDING -> engine.toggleRecording()
+                LocalCallIpc.MSG_SET_RECORDING -> {
+                    val enabled = data.getBoolean(LocalCallIpc.KEY_IS_RECORDING, false)
+                    engine.setRecordingEnabled(enabled)
+                }
                 LocalCallIpc.MSG_TOGGLE_LOCAL_VIDEO -> {
                     val explicit = if (data.containsKey(LocalCallIpc.KEY_IS_LOCAL_VIDEO)) {
                         data.getBoolean(LocalCallIpc.KEY_IS_LOCAL_VIDEO)

@@ -4,6 +4,7 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.hardware.camera2.CaptureRequest
+import android.os.SystemClock
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -89,9 +90,11 @@ fun LocalVideoPreview(
         }
     }
     val cameraProviderState = remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val disposedState = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     DisposableEffect(Unit) {
         onDispose {
+            disposedState.set(true)
             runCatching { cameraProviderState.value?.unbindAll() }
             runCatching { analyzerExecutor.shutdownNow() }
         }
@@ -101,8 +104,10 @@ fun LocalVideoPreview(
         val future = runCatching { ProcessCameraProvider.getInstance(context) }.getOrNull() ?: return@LaunchedEffect
         future.addListener(
             {
+                if (disposedState.get() || analyzerExecutor.isShutdown) return@addListener
                 runCatching {
                     val provider = future.get()
+                    if (disposedState.get() || analyzerExecutor.isShutdown) return@runCatching
                     cameraProviderState.value = provider
 
                     val selector = if (isFrontCamera && provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) {
@@ -158,7 +163,7 @@ fun LocalVideoPreview(
 
                     analysis.setAnalyzer(analyzerExecutor) { image ->
                         try {
-                            val now = System.currentTimeMillis()
+                            val now = SystemClock.elapsedRealtime()
                             if (now - lastSentAt >= latestIntervalMs) {
                                 val jpeg = encodeImageProxyDirectJpeg(
                                     image = image,
@@ -172,6 +177,8 @@ fun LocalVideoPreview(
                                     latestOnFrame(jpeg)
                                 }
                             }
+                        } catch (_: OutOfMemoryError) {
+                            reusableState.trimAfterOom()
                         } catch (t: Throwable) {
                             Log.w(TAG_VIDEO, "Video frame encode skipped", t)
                         } finally {
@@ -199,6 +206,13 @@ fun LocalVideoPreview(
 
 private class VideoEncodeBuffers {
     var nv21: ByteArray = ByteArray(0)
+    var yCopy: ByteArray = ByteArray(0)
+    var uCopy: ByteArray = ByteArray(0)
+    var vCopy: ByteArray = ByteArray(0)
+    var rxLut: IntArray = IntArray(0)
+    var ryLut: IntArray = IntArray(0)
+    var cxLut: IntArray = IntArray(0)
+    var cyLut: IntArray = IntArray(0)
     val outStream = ByteArrayOutputStream(96 * 1024)
 
     fun ensureNv21Capacity(size: Int): ByteArray {
@@ -206,6 +220,26 @@ private class VideoEncodeBuffers {
             nv21 = ByteArray(size)
         }
         return nv21
+    }
+
+    fun copyPlane(buf: java.nio.ByteBuffer, existing: ByteArray): Pair<ByteArray, Int> {
+        val len = buf.limit()
+        val arr = if (existing.size < len) ByteArray(len) else existing
+        buf.position(0)
+        buf.get(arr, 0, len)
+        return arr to len
+    }
+
+    fun ensureIntLut(existing: IntArray, size: Int): IntArray {
+        return if (existing.size < size) IntArray(size) else existing
+    }
+
+    fun trimAfterOom() {
+        nv21 = ByteArray(0)
+        yCopy = ByteArray(0)
+        uCopy = ByteArray(0)
+        vCopy = ByteArray(0)
+        outStream.reset()
     }
 }
 
@@ -290,73 +324,134 @@ private fun encodeImageProxyDirectJpeg(
             dstPos += dstW
         }
     } else {
-        var dstPos = 0
+        // Bulk-copy planes once into JVM arrays to avoid millions of per-pixel ByteBuffer JNI calls
+        val (yArr, yLen) = buffers.copyPlane(yBuf, buffers.yCopy)
+        buffers.yCopy = yArr
+        val rxArr = buffers.ensureIntLut(buffers.rxLut, dstW).also { buffers.rxLut = it }
+        val ryArr = buffers.ensureIntLut(buffers.ryLut, dstH).also { buffers.ryLut = it }
+        for (dx in 0 until dstW) {
+            rxArr[dx] = if (noScale) dx else (dx * rotW) / dstW
+        }
         for (dy in 0 until dstH) {
-            val ry = if (noScale) dy else (dy * rotH) / dstH
-            for (dx in 0 until dstW) {
-                val rx = if (noScale) dx else (dx * rotW) / dstW
-                val sx: Int
-                val sy: Int
-                when (rotation) {
-                    90 -> {
-                        sx = ry
-                        sy = srcMaxY - rx
-                    }
-                    180 -> {
-                        sx = srcMaxX - rx
-                        sy = srcMaxY - ry
-                    }
-                    270 -> {
-                        sx = srcMaxX - ry
-                        sy = rx
-                    }
-                    else -> {
-                        sx = rx
-                        sy = ry
+            ryArr[dy] = if (noScale) dy else (dy * rotH) / dstH
+        }
+        var dstPos = 0
+        when (rotation) {
+            90 -> {
+                for (dy in 0 until dstH) {
+                    val sxOffset = ryArr[dy].coerceIn(0, srcMaxX) * yPixelStride
+                    for (dx in 0 until dstW) {
+                        val csy = (srcMaxY - rxArr[dx]).coerceIn(0, srcMaxY)
+                        val idx = csy * yRowStride + sxOffset
+                        nv21[dstPos++] = if (idx in 0 until yLen) yArr[idx] else 0
                     }
                 }
-                val csx = sx.coerceIn(0, srcMaxX)
-                val csy = sy.coerceIn(0, srcMaxY)
-                val idx = csy * yRowStride + csx * yPixelStride
-                nv21[dstPos++] = if (idx in 0 until yLimit) yBuf.get(idx) else 0
+            }
+            180 -> {
+                for (dy in 0 until dstH) {
+                    val rowBase = (srcMaxY - ryArr[dy]).coerceIn(0, srcMaxY) * yRowStride
+                    for (dx in 0 until dstW) {
+                        val csx = (srcMaxX - rxArr[dx]).coerceIn(0, srcMaxX)
+                        val idx = rowBase + csx * yPixelStride
+                        nv21[dstPos++] = if (idx in 0 until yLen) yArr[idx] else 0
+                    }
+                }
+            }
+            270 -> {
+                for (dy in 0 until dstH) {
+                    val sxOffset = (srcMaxX - ryArr[dy]).coerceIn(0, srcMaxX) * yPixelStride
+                    for (dx in 0 until dstW) {
+                        val csy = rxArr[dx].coerceIn(0, srcMaxY)
+                        val idx = csy * yRowStride + sxOffset
+                        nv21[dstPos++] = if (idx in 0 until yLen) yArr[idx] else 0
+                    }
+                }
+            }
+            else -> {
+                for (dy in 0 until dstH) {
+                    val rowBase = ryArr[dy].coerceIn(0, srcMaxY) * yRowStride
+                    for (dx in 0 until dstW) {
+                        val csx = rxArr[dx].coerceIn(0, srcMaxX)
+                        val idx = rowBase + csx * yPixelStride
+                        nv21[dstPos++] = if (idx in 0 until yLen) yArr[idx] else 0
+                    }
+                }
             }
         }
     }
 
-    // Chroma (V then U, NV21 interleaved 4:2:0)
+    // Chroma (V then U, NV21 interleaved 4:2:0) using bulk-copied plane arrays & LUTs
+    val (vArr, vLen) = buffers.copyPlane(vBuf, buffers.vCopy)
+    buffers.vCopy = vArr
+    val (uArr, uLen) = buffers.copyPlane(uBuf, buffers.uCopy)
+    buffers.uCopy = uArr
     val dstCw = dstW / 2
     val dstCh = dstH / 2
-    var uvPos = ySize
+    val cxArr = buffers.ensureIntLut(buffers.cxLut, dstCw).also { buffers.cxLut = it }
+    val cyArr = buffers.ensureIntLut(buffers.cyLut, dstCh).also { buffers.cyLut = it }
+    for (cx in 0 until dstCw) {
+        cxArr[cx] = if (noScale) cx * 2 else (cx * 2 * rotW) / dstW
+    }
     for (cy in 0 until dstCh) {
-        val ry = if (noScale) cy * 2 else (cy * 2 * rotH) / dstH
-        for (cx in 0 until dstCw) {
-            val rx = if (noScale) cx * 2 else (cx * 2 * rotW) / dstW
-            val sx: Int
-            val sy: Int
-            when (rotation) {
-                90 -> {
-                    sx = ry
-                    sy = srcMaxY - rx
-                }
-                180 -> {
-                    sx = srcMaxX - rx
-                    sy = srcMaxY - ry
-                }
-                270 -> {
-                    sx = srcMaxX - ry
-                    sy = rx
-                }
-                else -> {
-                    sx = rx
-                    sy = ry
+        cyArr[cy] = if (noScale) cy * 2 else (cy * 2 * rotH) / dstH
+    }
+    var uvPos = ySize
+    when (rotation) {
+        90 -> {
+            for (cy in 0 until dstCh) {
+                val csx = (cyArr[cy] shr 1).coerceIn(0, srcMaxCx)
+                val vCol = csx * vPixelStride
+                val uCol = csx * uPixelStride
+                for (cx in 0 until dstCw) {
+                    val csy = ((srcMaxY - cxArr[cx]) shr 1).coerceIn(0, srcMaxCy)
+                    val vIdx = csy * vRowStride + vCol
+                    val uIdx = csy * uRowStride + uCol
+                    nv21[uvPos++] = if (vIdx in 0 until vLen) vArr[vIdx] else 128.toByte()
+                    nv21[uvPos++] = if (uIdx in 0 until uLen) uArr[uIdx] else 128.toByte()
                 }
             }
-            val csx = (sx shr 1).coerceIn(0, srcMaxCx)
-            val csy = (sy shr 1).coerceIn(0, srcMaxCy)
-            val vIdx = csy * vRowStride + csx * vPixelStride
-            val uIdx = csy * uRowStride + csx * uPixelStride
-            nv21[uvPos++] = if (vIdx in 0 until vLimit) vBuf.get(vIdx) else 128.toByte()
-            nv21[uvPos++] = if (uIdx in 0 until uLimit) uBuf.get(uIdx) else 128.toByte()
+        }
+        180 -> {
+            for (cy in 0 until dstCh) {
+                val csy = ((srcMaxY - cyArr[cy]) shr 1).coerceIn(0, srcMaxCy)
+                val vRow = csy * vRowStride
+                val uRow = csy * uRowStride
+                for (cx in 0 until dstCw) {
+                    val csx = ((srcMaxX - cxArr[cx]) shr 1).coerceIn(0, srcMaxCx)
+                    val vIdx = vRow + csx * vPixelStride
+                    val uIdx = uRow + csx * uPixelStride
+                    nv21[uvPos++] = if (vIdx in 0 until vLen) vArr[vIdx] else 128.toByte()
+                    nv21[uvPos++] = if (uIdx in 0 until uLen) uArr[uIdx] else 128.toByte()
+                }
+            }
+        }
+        270 -> {
+            for (cy in 0 until dstCh) {
+                val csx = ((srcMaxX - cyArr[cy]) shr 1).coerceIn(0, srcMaxCx)
+                val vCol = csx * vPixelStride
+                val uCol = csx * uPixelStride
+                for (cx in 0 until dstCw) {
+                    val csy = (cxArr[cx] shr 1).coerceIn(0, srcMaxCy)
+                    val vIdx = csy * vRowStride + vCol
+                    val uIdx = csy * uRowStride + uCol
+                    nv21[uvPos++] = if (vIdx in 0 until vLen) vArr[vIdx] else 128.toByte()
+                    nv21[uvPos++] = if (uIdx in 0 until uLen) uArr[uIdx] else 128.toByte()
+                }
+            }
+        }
+        else -> {
+            for (cy in 0 until dstCh) {
+                val csy = (cyArr[cy] shr 1).coerceIn(0, srcMaxCy)
+                val vRow = csy * vRowStride
+                val uRow = csy * uRowStride
+                for (cx in 0 until dstCw) {
+                    val csx = (cxArr[cx] shr 1).coerceIn(0, srcMaxCx)
+                    val vIdx = vRow + csx * vPixelStride
+                    val uIdx = uRow + csx * uPixelStride
+                    nv21[uvPos++] = if (vIdx in 0 until vLen) vArr[vIdx] else 128.toByte()
+                    nv21[uvPos++] = if (uIdx in 0 until uLen) uArr[uIdx] else 128.toByte()
+                }
+            }
         }
     }
 

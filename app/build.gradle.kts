@@ -13,8 +13,8 @@ android {
     applicationId = "com.sufer.callservice"
     minSdk = 24
     targetSdk = 36
-    versionCode = 70305467
-    versionName = "7.3.5.467"
+    versionCode = 70306148
+    versionName = "7.3.6.148"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

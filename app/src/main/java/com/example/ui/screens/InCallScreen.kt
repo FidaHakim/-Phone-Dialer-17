@@ -1171,6 +1171,16 @@ private fun StandardInCallContent(
                             }
                         )
                         MoreSheetQuickAction(
+                            icon = Icons.Filled.GraphicEq,
+                            label = if (callState.isRecording) "Stop Rec" else "Record",
+                            enabled = isConnected,
+                            onClick = {
+                                registerControlInteraction()
+                                showMoreDrawer = false
+                                onToggleRecording()
+                            }
+                        )
+                        MoreSheetQuickAction(
                             icon = Icons.Filled.Person,
                             label = "Contacts",
                             onClick = {

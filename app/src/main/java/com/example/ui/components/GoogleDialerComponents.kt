@@ -493,9 +493,10 @@ private fun AsyncContactPhoto(
             }
         }
     }
-    if (bitmap != null) {
+    val currentBitmap = bitmap
+    if (currentBitmap != null) {
         Image(
-            bitmap = bitmap!!,
+            bitmap = currentBitmap,
             contentDescription = name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

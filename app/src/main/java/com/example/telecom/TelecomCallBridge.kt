@@ -342,8 +342,9 @@ object TelecomCallBridge {
         val operator = serviceContext?.let { resolveOperatorName(it, details?.accountHandle) }
         val resolvedSimSlot = serviceContext?.let { resolveSimSlot(it, details?.accountHandle) } ?: 1
 
-        val resolvedRoute = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && latestEndpoint != null) {
-            endpointTypeToRoute(latestEndpoint!!.endpointType)
+        val currentEndpoint = latestEndpoint
+        val resolvedRoute = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && currentEndpoint != null) {
+            endpointTypeToRoute(currentEndpoint.endpointType)
         } else {
             audioState?.route ?: CallAudioState.ROUTE_EARPIECE
         }

@@ -135,25 +135,21 @@ object PublicCallerIdClient {
             }
         }
 
-        if (parsed == null) {
-            return ParsedNumberMetadata(
-                rawInput = trimmed,
-                e164 = if (trimmed.startsWith("+")) "+$digits" else digits,
-                digitsOnly = digits,
-                nationalSignificant = if (digits.length > 10) digits.takeLast(10) else digits,
-                internationalFormatted = trimmed,
-                nationalFormatted = trimmed,
-                regionCode = defaultRegion,
-                countryName = Locale("", defaultRegion).displayCountry,
-                geoLocation = "",
-                carrierName = "",
-                lineType = if (digits.length in 3..6) "Short Code" else "Unknown",
-                isValid = false,
-                isHighRiskLineType = false
-            )
-        }
-
-        val num = parsed!!
+        val num = parsed ?: return ParsedNumberMetadata(
+            rawInput = trimmed,
+            e164 = if (trimmed.startsWith("+")) "+$digits" else digits,
+            digitsOnly = digits,
+            nationalSignificant = if (digits.length > 10) digits.takeLast(10) else digits,
+            internationalFormatted = trimmed,
+            nationalFormatted = trimmed,
+            regionCode = defaultRegion,
+            countryName = Locale("", defaultRegion).displayCountry,
+            geoLocation = "",
+            carrierName = "",
+            lineType = if (digits.length in 3..6) "Short Code" else "Unknown",
+            isValid = false,
+            isHighRiskLineType = false
+        )
         val isValid = phoneUtil.isValidNumber(num)
         val regionCode = phoneUtil.getRegionCodeForNumber(num).orEmpty().ifBlank { defaultRegion }
         val countryName = if (regionCode.isNotBlank() && regionCode != "ZZ") {

@@ -39,4 +39,5 @@
     <string name="ai_noise_suppression_desc">Offline 24-band Neural AI + Pitch Comb filters crowds, wind, traffic &amp; hum during calls.</string>
     <string name="ai_social_assistant_title">Social Assistant &amp; Voice Extras</string>
     <string name="ai_social_assistant_desc">Call recording, social/chat helpers, and voice tone extras where supported.</string>
+    <string name="recorded_calls_title">Recorded Calls</string>
 </resources>

@@ -96,8 +96,21 @@ fun SettingsScreen(
     onNavigateCarrierFeatures: () -> Unit,
     onNavigateAbout: () -> Unit = {},
     onNavigateAiFeatures: () -> Unit = {},
+    onNavigateRecordedCalls: () -> Unit = {},
+    recordedCallsCount: Int = 0,
     registeredSimNumbers: List<com.example.localcall.RegisteredSimNumber> = emptyList()
 ) {
+    val context = LocalContext.current
+    val autoRecordMicLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onToggleSetting("auto_record_calls", true)
+        } else {
+            Toast.makeText(context, "Microphone permission is needed for call recording", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     Scaffold(
         containerColor = Color.White,
         topBar = {
@@ -130,7 +143,32 @@ fun SettingsScreen(
                     subtitle = null,
                     checked = settings.autoRecordCalls,
                     testTag = "switch_auto_record_calls",
-                    onCheckedChange = { onToggleSetting("auto_record_calls", it) }
+                    onCheckedChange = { enable ->
+                        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                            context,
+                            android.Manifest.permission.RECORD_AUDIO
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (enable && !hasMic) {
+                            autoRecordMicLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        } else {
+                            onToggleSetting("auto_record_calls", enable)
+                        }
+                    }
+                )
+            }
+            item(key = "nav_recorded_calls", contentType = "nav") {
+                val recSubtitle = if (recordedCallsCount > 0) {
+                    val label = if (recordedCallsCount == 1) "saved recording" else "saved recordings"
+                    "$recordedCallsCount $label · Play, share or delete"
+                } else {
+                    "View, play and manage call recordings"
+                }
+                SettingsNavigationRow(
+                    title = stringResource(R.string.recorded_calls_title),
+                    subtitle = recSubtitle,
+                    trailingValue = if (recordedCallsCount > 0) recordedCallsCount.toString() else null,
+                    testTag = "nav_settings_recorded_calls",
+                    onClick = onNavigateRecordedCalls
                 )
             }
             item(key = "set_whatsapp", contentType = "toggle") {

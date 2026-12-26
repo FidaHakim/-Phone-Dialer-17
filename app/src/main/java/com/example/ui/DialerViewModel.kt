@@ -30,6 +30,8 @@ import com.example.audio.DialerFeedbackHelper
 import com.example.audio.NoiseReductionEngine
 import com.example.audio.NoiseReductionTelemetry
 import com.example.audio.NoiseSuppressionLevel
+import com.example.audio.RecordingPlaybackState
+import com.example.audio.RecordingStartResult
 import androidx.compose.runtime.Immutable
 import com.example.data.cache.InstantLaunchCache
 import com.example.data.local.BlockedHistoryEntity
@@ -285,6 +287,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         LocalCallClient(application).also { client ->
             client.onLocalStatusMessage = { msg ->
                 _statusBanner.value = msg
+                if (msg.startsWith("Saved recording", ignoreCase = true)) {
+                    refreshRecordings()
+                }
             }
         }
     }
@@ -464,6 +469,9 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
     private val _playingRecordingPath = MutableStateFlow<String?>(null)
     val playingRecordingPath: StateFlow<String?> = _playingRecordingPath.asStateFlow()
 
+    private val _recordingPlaybackState = MutableStateFlow(RecordingPlaybackState())
+    val recordingPlaybackState: StateFlow<RecordingPlaybackState> = _recordingPlaybackState.asStateFlow()
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -552,7 +560,7 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                     bucket = sortBucket(sec),
                     lowerName = trimmedName.lowercase(defaultLocale),
                     isSymbolName = isSymbol,
-                    avatarInitial = if (isSymbol) "" else firstChar!!.uppercaseChar().toString()
+                    avatarInitial = if (isSymbol || firstChar == null) "" else firstChar.uppercaseChar().toString()
                 )
             )
         }
@@ -876,8 +884,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             isSpamOrFraud = initialSpamOrFraud,
                             locationAndCarrier = cachedAnalysis?.locationAndCarrier?.ifBlank { null }
                                 ?: fastLookup?.metadata?.summaryLocationAndCarrier(),
-                            isSilenced = if (sameIncomingCaller) prevIncoming!!.isSilenced else false,
-                            autoAnswerSecondsRemaining = if (sameIncomingCaller) prevIncoming!!.autoAnswerSecondsRemaining else null
+                            isSilenced = if (sameIncomingCaller && prevIncoming != null) prevIncoming.isSilenced else false,
+                            autoAnswerSecondsRemaining = if (sameIncomingCaller && prevIncoming != null) prevIncoming.autoAnswerSecondsRemaining else null
                         )
                         if (s.intelligentIdentification && matchedContact == null && cachedAnalysis == null && snap.phoneNumber.isNotBlank()) {
                             identifyIncomingCallerAsync(snap.phoneNumber, resolvedName)
@@ -1135,6 +1143,11 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                                     noiseEngine.setCleanPcmConsumer(null)
                                     noiseEngine.stop()
                                 }
+                                val shouldRecordLocal = settings.value.autoRecordCalls || pendingRecordOnAnswer
+                                pendingRecordOnAnswer = false
+                                if (shouldRecordLocal && !localSession.isRecording) {
+                                    client.setRecordingEnabled(true)
+                                }
                             }
                             if (pendingSpeakerOnAnswer) {
                                 pendingSpeakerOnAnswer = false
@@ -1163,6 +1176,8 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
                             audioRoute = if (localSession.isSpeakerOn) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE,
                             supportedAudioRoutes = CallAudioState.ROUTE_EARPIECE or CallAudioState.ROUTE_SPEAKER,
                             canHold = false,
+                            isRecording = localSession.isRecording,
+                            recordingSeconds = localSession.recordingSeconds,
                             isVideoCall = localSession.isVideoCall,
                             isLocalCall = true,
                             isLocalVideoEnabled = localSession.isLocalVideoEnabled,
@@ -1652,13 +1667,26 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         noiseEngine.setVoicePreset(s.aiVoiceExtrasPreset)
         if (shouldRecord) {
             val label = _activeCall.value?.contactName ?: "call"
-            val started = audioRecorder.startRecording(
-                contactLabel = label,
-                applyPureVoice = s.aiNoiseReduction,
-                suppressionLevel = s.aiNoiseLevel,
-                voicePreset = s.aiVoiceExtrasPreset
-            )
-            _activeCall.value = _activeCall.value?.copy(isRecording = started)
+            viewModelScope.launch(Dispatchers.IO) {
+                val result = audioRecorder.startRecordingDetailed(
+                    contactLabel = label,
+                    applyPureVoice = s.aiNoiseReduction,
+                    suppressionLevel = s.aiNoiseLevel,
+                    voicePreset = s.aiVoiceExtrasPreset
+                )
+                val recordingNow = result == RecordingStartResult.STARTED ||
+                    result == RecordingStartResult.STARTED_FALLBACK_MIC
+                if (recordingNow) {
+                    _activeCall.value = _activeCall.value?.copy(isRecording = true, recordingSeconds = 0)
+                    if (result == RecordingStartResult.STARTED_FALLBACK_MIC) {
+                        _statusBanner.value = "Recording started (microphone mode)"
+                    }
+                } else if (result == RecordingStartResult.PERMISSION_DENIED) {
+                    _statusBanner.value = "Grant microphone permission to record calls"
+                } else if (result == RecordingStartResult.SOURCE_UNAVAILABLE) {
+                    _statusBanner.value = "Call recording unavailable on this device audio route"
+                }
+            }
         }
 
         callTimerJob?.cancel()
@@ -1710,8 +1738,13 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             noiseEngine.setCleanPcmConsumer(null)
             noiseEngine.stop()
         }
-        val savedFile = if (audioRecorderDelegate.isInitialized()) audioRecorder.stopRecording() else null
-        if (savedFile != null) {
+        if (audioRecorderDelegate.isInitialized()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                audioRecorder.stopRecording()
+                delay(180L)
+                _recordings.value = audioRecorder.listRecordings()
+            }
+        } else {
             refreshRecordings()
         }
         if (settings.value.vibrateOnAnswerEnd) {
@@ -1743,25 +1776,34 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
             noiseEngine.setCleanPcmConsumer(null)
             noiseEngine.stop()
         }
-        val savedFile = audioRecorder.stopRecording()
-        if (savedFile != null) {
-            refreshRecordings()
-        }
-
         val s = settings.value
         if (s.vibrateOnAnswerEnd) {
             feedbackHelper.vibrateShort(55L)
         }
 
+        val shouldStopRec = audioRecorderDelegate.isInitialized()
         _activeCall.value = null
         viewModelScope.launch {
+            val savedFile = if (shouldStopRec) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    audioRecorder.stopRecording()?.also {
+                        _recordings.value = CallAudioRecorder.listRecordings(getApplication())
+                    }
+                }
+            } else {
+                null
+            }
             // Re-sync real CallLog.Calls written by Android Telecom
             if (repository.hasCallLogPermission()) {
                 delay(450L)
                 repository.syncDeviceContactsAndLogs()
             }
             if (savedFile != null) {
-                _statusBanner.value = "Call recording saved (${savedFile.name})"
+                _statusBanner.value = if (audioRecorder.hasCapturedAudibleSignal) {
+                    "Call recording saved (${savedFile.name})"
+                } else {
+                    "Saved recording (low/blocked line audio — speakerphone may help)"
+                }
             }
             if (s.aiCallSummariesEnabled && (call.durationSeconds >= 3 || transcriptLines.isNotEmpty() || savedFile != null)) {
                 runCatching {
@@ -1868,32 +1910,61 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleRecording() {
         val cur = _activeCall.value ?: return
+        if (cur.isLocalCall && localCallClientDelegate.isInitialized() && localCallClient.session.value != null) {
+            localCallClient.toggleRecording()
+            return
+        }
         if (cur.isRecording) {
             if (noiseEngineDelegate.isInitialized()) {
                 noiseEngine.setCleanPcmConsumer(null)
             }
-            val saved = audioRecorder.stopRecording()
-            if (saved != null) {
-                refreshRecordings()
-                _statusBanner.value = "Saved recording: ${saved.name}"
-            }
             _activeCall.value = cur.copy(isRecording = false)
+            viewModelScope.launch(Dispatchers.IO) {
+                val saved = audioRecorder.stopRecording()
+                if (saved != null) {
+                    _recordings.value = audioRecorder.listRecordings()
+                    _statusBanner.value = if (audioRecorder.hasCapturedAudibleSignal) {
+                        "Saved recording: ${saved.name}"
+                    } else {
+                        "Saved recording (device may restrict two-way call audio)"
+                    }
+                }
+            }
         } else {
             if (continuousListeningActive) {
                 stopSpeechTranslation()
                 _statusBanner.value = "Paused live translation mic to record call"
             }
             val s = settings.value
-            val started = audioRecorder.startRecording(
-                contactLabel = cur.contactName,
-                applyPureVoice = s.aiNoiseReduction,
-                suppressionLevel = s.aiNoiseLevel,
-                voicePreset = s.aiVoiceExtrasPreset
-            )
-            if (!started) {
-                _statusBanner.value = "Grant microphone permission to record call audio"
+            viewModelScope.launch(Dispatchers.IO) {
+                val result = audioRecorder.startRecordingDetailed(
+                    contactLabel = cur.contactName,
+                    applyPureVoice = s.aiNoiseReduction,
+                    suppressionLevel = s.aiNoiseLevel,
+                    voicePreset = s.aiVoiceExtrasPreset
+                )
+                when (result) {
+                    RecordingStartResult.STARTED -> {
+                        _activeCall.value = _activeCall.value?.copy(isRecording = true, recordingSeconds = 0)
+                        _statusBanner.value = "Recording call"
+                    }
+                    RecordingStartResult.STARTED_FALLBACK_MIC -> {
+                        _activeCall.value = _activeCall.value?.copy(isRecording = true, recordingSeconds = 0)
+                        _statusBanner.value = "Recording call (mic capture mode)"
+                    }
+                    RecordingStartResult.ALREADY_RECORDING -> {
+                        _activeCall.value = _activeCall.value?.copy(isRecording = true)
+                    }
+                    RecordingStartResult.PERMISSION_DENIED -> {
+                        _statusBanner.value = "Grant microphone permission to record call audio"
+                        _activeCall.value = _activeCall.value?.copy(isRecording = false)
+                    }
+                    RecordingStartResult.SOURCE_UNAVAILABLE -> {
+                        _statusBanner.value = "Call recording audio source unavailable on this device"
+                        _activeCall.value = _activeCall.value?.copy(isRecording = false)
+                    }
+                }
             }
-            _activeCall.value = cur.copy(isRecording = started)
         }
     }
 
@@ -3503,13 +3574,27 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var playbackCollectorStarted = false
+
+    private fun ensurePlaybackCollector() {
+        if (playbackCollectorStarted) return
+        playbackCollectorStarted = true
+        viewModelScope.launch {
+            audioRecorder.playbackState.collect { st ->
+                _recordingPlaybackState.value = st
+                _playingRecordingPath.value = if (st.isPlaying) st.filePath else null
+            }
+        }
+    }
+
     fun refreshRecordings() {
         viewModelScope.launch(Dispatchers.IO) {
-            _recordings.value = audioRecorder.listRecordings()
+            _recordings.value = CallAudioRecorder.listRecordings(getApplication())
         }
     }
 
     fun togglePlayRecording(file: File) {
+        ensurePlaybackCollector()
         if (_playingRecordingPath.value == file.absolutePath) {
             audioRecorder.stopPlayback()
             _playingRecordingPath.value = null
@@ -3521,15 +3606,45 @@ class DialerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteRecording(file: File) {
-        if (_playingRecordingPath.value == file.absolutePath) {
-            audioRecorder.stopPlayback()
+    fun togglePlayPauseRecording(file: File) {
+        ensurePlaybackCollector()
+        audioRecorder.pauseOrResumePlayback(file) {
             _playingRecordingPath.value = null
         }
-        if (file.exists()) {
-            file.delete()
+    }
+
+    fun seekRecordingPlayback(positionMs: Int) {
+        if (!audioRecorderDelegate.isInitialized()) return
+        audioRecorder.seekPlayback(positionMs)
+    }
+
+    fun stopRecordingPlayback() {
+        if (audioRecorderDelegate.isInitialized()) {
+            audioRecorder.stopPlayback()
         }
-        refreshRecordings()
+        _playingRecordingPath.value = null
+        _recordingPlaybackState.value = RecordingPlaybackState()
+    }
+
+    fun shareRecording(file: File) {
+        val ok = audioRecorder.shareRecording(getApplication(), file)
+        if (!ok) {
+            _statusBanner.value = "Unable to share this recording"
+        }
+    }
+
+    fun deleteRecording(file: File) {
+        if (_recordingPlaybackState.value.filePath == file.absolutePath ||
+            _playingRecordingPath.value == file.absolutePath
+        ) {
+            stopRecordingPlayback()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (file.exists()) {
+                file.delete()
+            }
+            _recordings.value = CallAudioRecorder.listRecordings(getApplication())
+        }
     }
 
     fun openWhatsAppCall(number: String) {

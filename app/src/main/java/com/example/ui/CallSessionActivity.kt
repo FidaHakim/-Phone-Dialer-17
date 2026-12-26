@@ -340,11 +340,13 @@ class CallSessionActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         when {
-            level >= TRIM_MEMORY_RUNNING_LOW -> {
+            level == TRIM_MEMORY_RUNNING_CRITICAL ||
+                level == TRIM_MEMORY_RUNNING_LOW ||
+                level >= TRIM_MEMORY_COMPLETE -> {
                 com.example.ui.components.ContactPhotoCache.trimAll()
                 com.example.ui.components.trimContactPosterCache()
             }
-            level >= TRIM_MEMORY_UI_HIDDEN || level >= TRIM_MEMORY_RUNNING_MODERATE -> {
+            level >= TRIM_MEMORY_UI_HIDDEN || level == TRIM_MEMORY_RUNNING_MODERATE -> {
                 com.example.ui.components.ContactPhotoCache.trimHalf()
                 com.example.ui.components.trimContactPosterCacheHalf()
             }

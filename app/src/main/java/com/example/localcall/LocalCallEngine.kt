@@ -112,6 +112,8 @@ data class LocalCallSessionState(
     val isLocalVideoEnabled: Boolean = false,
     val isRemoteVideoEnabled: Boolean = false,
     val isFrontCamera: Boolean = true,
+    val isRecording: Boolean = false,
+    val recordingSeconds: Int = 0,
     val statusDetail: String = ""
 )
 
@@ -477,7 +479,16 @@ class LocalCallEngine internal constructor(
     private var activeVideoTxThread: Thread? = null
     private val micYieldedForTranslator = AtomicBoolean(false)
     private val latestOutgoingVideoFrame = AtomicReference<ByteArray?>(null)
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     private val videoTxLock = Object()
+    private val callRecLock = Any()
+    private var activeCallWavWriter: com.example.audio.StreamingWavWriter? = null
+    private var pendingRecRxBytes: ByteArray? = null
+    private var pendingRecRxLen: Int = 0
+    @Volatile
+    private var lastRecRxTimeMs: Long = 0L
+    @Volatile
+    private var lastRecTxTimeMs: Long = 0L
 
     private var activeTcpSocket: Socket? = null
     private var activeBtSocket: BluetoothSocket? = null
@@ -1226,8 +1237,13 @@ class LocalCallEngine internal constructor(
         val rawIn: InputStream
         val rawOut: OutputStream
         try {
-            rawIn = tcpSocket?.getInputStream() ?: btSocket!!.inputStream
-            rawOut = tcpSocket?.getOutputStream() ?: btSocket!!.outputStream
+            val chosenIn = tcpSocket?.getInputStream() ?: btSocket?.inputStream
+            val chosenOut = tcpSocket?.getOutputStream() ?: btSocket?.outputStream
+            if (chosenIn == null || chosenOut == null) {
+                throw java.io.IOException("Socket stream unavailable")
+            }
+            rawIn = chosenIn
+            rawOut = chosenOut
         } catch (e: Exception) {
             activeSocketCallId.compareAndSet(callId, null)
             runCatching { tcpSocket?.close() }
@@ -1417,6 +1433,7 @@ class LocalCallEngine internal constructor(
                             val len = dataIn.readInt()
                             if (len in 1..rxPcmBuf.size) {
                                 dataIn.readFully(rxPcmBuf, 0, len)
+                                recordLocalCallRxFrame(rxPcmBuf, len)
                                 val track = audioTrack ?: createVoiceAudioTrack().also { audioTrack = it }
                                 track?.write(rxPcmBuf, 0, len)
                             }
@@ -1604,6 +1621,99 @@ class LocalCallEngine internal constructor(
         }
     }
 
+    fun toggleRecording(): Boolean {
+        val cur = _session.value ?: return false
+        return setRecordingEnabled(!cur.isRecording)
+    }
+
+    fun setRecordingEnabled(enabled: Boolean): Boolean {
+        val cur = _session.value ?: return false
+        if (cur.phase != LocalCallPhase.CONNECTED) return false
+        if (enabled) {
+            synchronized(callRecLock) {
+                if (activeCallWavWriter != null) return true
+                val file = com.example.audio.CallAudioRecorder.createRecordingFile(context, cur.peerName)
+                val writer = runCatching {
+                    com.example.audio.StreamingWavWriter(file, SAMPLE_RATE)
+                }.getOrNull()
+                if (writer == null) {
+                    onLocalStatusMessage?.invoke("Unable to start recording file")
+                    return false
+                }
+                activeCallWavWriter = writer
+                pendingRecRxBytes = ByteArray(FRAME_BYTES * 4)
+                pendingRecRxLen = 0
+                lastRecRxTimeMs = 0L
+                lastRecTxTimeMs = 0L
+            }
+            updateSession(cur.copy(isRecording = true, recordingSeconds = 0))
+            onLocalStatusMessage?.invoke("Recording both sides of call")
+            return true
+        } else {
+            val saved = finishActiveLocalRecording()
+            updateSession(cur.copy(isRecording = false))
+            if (saved != null) {
+                onLocalStatusMessage?.invoke("Saved recording: ${saved.name}")
+            }
+            return false
+        }
+    }
+
+    private fun recordLocalCallRxFrame(rxBytes: ByteArray, length: Int) {
+        synchronized(callRecLock) {
+            val writer = activeCallWavWriter ?: return
+            val now = System.currentTimeMillis()
+            lastRecRxTimeMs = now
+            // If mic TX is muted or yielded to translator, write RX directly so we still capture the caller.
+            if (micYieldedForTranslator.get() || _session.value?.isMuted == true || now - lastRecTxTimeMs > 180L) {
+                writer.writePcmBytes(rxBytes, length)
+                pendingRecRxLen = 0
+                return
+            }
+            val buf = pendingRecRxBytes ?: ByteArray(FRAME_BYTES * 4).also { pendingRecRxBytes = it }
+            val copyLen = length.coerceAtMost(buf.size)
+            System.arraycopy(rxBytes, 0, buf, 0, copyLen)
+            pendingRecRxLen = copyLen
+        }
+    }
+
+    private fun recordLocalCallTxFrame(txBytes: ByteArray, length: Int) {
+        synchronized(callRecLock) {
+            val writer = activeCallWavWriter ?: return
+            lastRecTxTimeMs = System.currentTimeMillis()
+            val rxBuf = pendingRecRxBytes
+            val rxLen = pendingRecRxLen
+            if (rxBuf != null && rxLen > 0) {
+                val mixLen = length.coerceAtMost(rxLen) and 0x7FFFFFFE
+                val mixed = ByteArray(mixLen)
+                var i = 0
+                while (i + 1 < mixLen) {
+                    val txSample = ((txBytes[i + 1].toInt() shl 8) or (txBytes[i].toInt() and 0xFF)).toShort().toInt()
+                    val rxSample = ((rxBuf[i + 1].toInt() shl 8) or (rxBuf[i].toInt() and 0xFF)).toShort().toInt()
+                    val sum = (txSample + rxSample).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    mixed[i] = (sum and 0xFF).toByte()
+                    mixed[i + 1] = ((sum shr 8) and 0xFF).toByte()
+                    i += 2
+                }
+                writer.writePcmBytes(mixed, mixLen)
+                pendingRecRxLen = 0
+            } else {
+                writer.writePcmBytes(txBytes, length)
+            }
+        }
+    }
+
+    private fun finishActiveLocalRecording(): java.io.File? {
+        val writer = synchronized(callRecLock) {
+            val w = activeCallWavWriter
+            activeCallWavWriter = null
+            pendingRecRxBytes = null
+            pendingRecRxLen = 0
+            w
+        } ?: return null
+        return writer.finish(discardIfEmpty = true)
+    }
+
     fun endLocalCall(reason: String? = null) {
         val cur = _session.value
         val out = activeOutputStream
@@ -1632,7 +1742,11 @@ class LocalCallEngine internal constructor(
         }
         activeVideoTxThread = null
 
+        val savedLocalRec = finishActiveLocalRecording()
         updateSession(null)
+        if (savedLocalRec != null) {
+            onLocalStatusMessage?.invoke("Saved recording: ${savedLocalRec.name}")
+        }
         onRemoteVideoFrame?.invoke(ByteArray(0))
         activeOutputStream = null
         activeInputStream = null
@@ -1795,9 +1909,10 @@ class LocalCallEngine internal constructor(
                             }
                         }
                     }
-                    if (frame != null && frame!!.isNotEmpty()) {
+                    val nonNullFrame = frame
+                    if (nonNullFrame != null && nonNullFrame.isNotEmpty()) {
                         val out = activeOutputStream ?: break
-                        sendVideoFrame(out, frame!!)
+                        sendVideoFrame(out, nonNullFrame)
                         if (cur.transport != LocalCallTransport.WIFI_LAN) {
                             Thread.sleep(85L)
                         }
@@ -1817,7 +1932,12 @@ class LocalCallEngine internal constructor(
                 delay(1000L)
                 val cur = _session.value ?: break
                 if (cur.callId == callId && cur.phase == LocalCallPhase.CONNECTED) {
-                    updateSession(cur.copy(durationSeconds = cur.durationSeconds + 1))
+                    updateSession(
+                        cur.copy(
+                            durationSeconds = cur.durationSeconds + 1,
+                            recordingSeconds = if (cur.isRecording) cur.recordingSeconds + 1 else cur.recordingSeconds
+                        )
+                    )
                 }
             }
         }
@@ -1901,6 +2021,7 @@ class LocalCallEngine internal constructor(
                                 pcmOutBytes[i * 2] = (s and 0xFF).toByte()
                                 pcmOutBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
                             }
+                            recordLocalCallTxFrame(pcmOutBytes, read * 2)
                             sendAudioFrame(out, pcmOutBytes, read * 2)
                         }
                     }
